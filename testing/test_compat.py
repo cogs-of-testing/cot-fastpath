@@ -402,7 +402,7 @@ class TestPathSharing:
         # Should have significantly fewer strings than total path components
         # (4 * 100 = 400 components, but many are duplicates)
         # We intern: home, user, dir0-9, file0-99.txt, plus "/" for absolute root
-        assert stats["strings_interned"] < 200  # Much less than 400
+        assert stats["string_count"] < 200  # Much less than 400
 
 
 class TestEdgeCases:
@@ -423,10 +423,11 @@ class TestEdgeCases:
 
     def test_path_with_dots(self) -> None:
         """Test paths with . and .. components."""
-        # Note: Our implementation doesn't normalize these automatically
-        # This matches pathlib.PurePath behavior
+        # Note: Pathlib filters out "." but keeps ".."
+        # Verify our behavior matches pathlib
+        std_path = StdPurePath("/home/./user/../documents")
         fast_path = PureFastPath("/home/./user/../documents")
-        assert "." in fast_path.parts
+        assert fast_path.parts == std_path.parts
         assert ".." in fast_path.parts
 
     def test_path_from_path(self) -> None:

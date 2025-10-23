@@ -52,10 +52,14 @@ name = "cot-fastpath"
 version = "0.1.0"
 source = { editable = "." }
 
-[package.optional-dependencies]
+[package.dev-dependencies]
 dev = [
+    { name = "hypothesis" },
     { name = "mypy" },
     { name = "pre-commit" },
+    { name = "pytest" },
+    { name = "pytest-benchmark" },
+    { name = "pytest-cov" },
     { name = "ruff" },
     { name = "tox" },
 ]
@@ -67,17 +71,24 @@ testing = [
 ]
 
 [package.metadata]
-requires-dist = [
-    { name = "hypothesis", marker = "extra == 'testing'" },
-    { name = "mypy", marker = "extra == 'dev'", specifier = ">=1.0" },
-    { name = "pre-commit", marker = "extra == 'dev'" },
-    { name = "pytest", marker = "extra == 'testing'", specifier = ">=8.0" },
-    { name = "pytest-benchmark", marker = "extra == 'testing'" },
-    { name = "pytest-cov", marker = "extra == 'testing'" },
-    { name = "ruff", marker = "extra == 'dev'" },
-    { name = "tox", marker = "extra == 'dev'" },
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "hypothesis" },
+    { name = "mypy", specifier = ">=1.0" },
+    { name = "pre-commit" },
+    { name = "pytest", specifier = ">=8.0" },
+    { name = "pytest-benchmark" },
+    { name = "pytest-cov" },
+    { name = "ruff" },
+    { name = "tox" },
 ]
-provides-extras = ["dev", "testing"]
+testing = [
+    { name = "hypothesis" },
+    { name = "pytest", specifier = ">=8.0" },
+    { name = "pytest-benchmark" },
+    { name = "pytest-cov" },
+]
 
 [[package]]
 name = "coverage"

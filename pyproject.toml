@@ -2,7 +2,7 @@
 requires = [
     "setuptools>=65.0",
     "setuptools-scm[toml]>=8.0",
-    "mypy>=1.0",
+    "Cython>=3.0",
     "wheel",
 ]
 build-backend = "setuptools.build_meta"
@@ -30,18 +30,19 @@ classifiers = [
 ]
 dependencies = []
 
-[project.optional-dependencies]
-dev = [
-    "pre-commit",
-    "tox",
-    "mypy>=1.0",
-    "ruff",
-]
+[dependency-groups]
 testing = [
     "pytest>=8.0",
     "pytest-benchmark",
     "pytest-cov",
     "hypothesis",
+]
+dev = [
+    "pre-commit",
+    "tox",
+    "mypy>=1.0",
+    "ruff",
+    {include-group = "testing"},
 ]
 
 [project.urls]
