@@ -1,6 +1,8 @@
 # cython: language_level=3
 # cython: boundscheck=False
 # cython: wraparound=False
+# cython: infer_types=True
+# cython: cdivision=True
 """Cython implementation of path classes for fastpath."""
 
 
@@ -24,7 +26,7 @@ def get_default_allocator():
 cdef class PureFastPath:
     """Pure fast path implementation."""
 
-    cdef public object _allocator
+    cdef public object _allocator  # PathAllocator instance
     cdef public Py_ssize_t _node_idx
 
     def __cinit__(self):
@@ -56,10 +58,10 @@ cdef class PureFastPath:
 
     def __str__(self):
         """Get string representation."""
-        parts = self._allocator.get_parts(self._node_idx)
+        cdef tuple parts = self._allocator.get_parts(self._node_idx)
         if not parts:
             return "."
-        separator = self._allocator._separator
+        cdef str separator = self._allocator._separator
         # Handle absolute paths specially
         if parts and parts[0] == '/':
             if len(parts) == 1:
@@ -76,7 +78,7 @@ cdef class PureFastPath:
         if not isinstance(other, str):
             return NotImplemented
 
-        new_idx = self._allocator.join(self._node_idx, other)
+        cdef Py_ssize_t new_idx = self._allocator.join(self._node_idx, other)
 
         # Create new path object with the new index
         return type(self)(allocator=self._allocator, _node_idx=new_idx)
@@ -133,7 +135,7 @@ cdef class PureFastPath:
     @property
     def parent(self):
         """The parent directory."""
-        parent_idx = self._allocator.get_parent(self._node_idx)
+        cdef Py_ssize_t parent_idx = self._allocator.get_parent(self._node_idx)
         return type(self)(allocator=self._allocator, _node_idx=parent_idx)
 
     @property
@@ -149,8 +151,8 @@ cdef class PureFastPath:
     @property
     def stem(self):
         """The final component without suffix."""
-        name = self.name
-        dot_pos = name.rfind('.')
+        cdef str name = self.name
+        cdef Py_ssize_t dot_pos = name.rfind('.')
 
         if dot_pos <= 0:  # No extension or hidden file
             return name
@@ -160,8 +162,8 @@ cdef class PureFastPath:
     @property
     def suffix(self):
         """The file extension."""
-        name = self.name
-        dot_pos = name.rfind('.')
+        cdef str name = self.name
+        cdef Py_ssize_t dot_pos = name.rfind('.')
 
         if dot_pos <= 0:  # No extension or hidden file
             return ""
@@ -190,20 +192,23 @@ cdef class PureFastPath:
         elif not isinstance(other, PureFastPath):
             other = type(self)(other, allocator=self._allocator)
 
-        # Get parts for both paths
-        self_parts = self.parts
-        other_parts = other.parts
+        # Get parts for both paths - typed for performance
+        cdef tuple self_parts = self.parts
+        cdef tuple other_parts = other.parts
+        cdef Py_ssize_t i
+        cdef Py_ssize_t self_len = len(self_parts)
+        cdef Py_ssize_t other_len = len(other_parts)
 
         # Check if self starts with other
-        if len(self_parts) < len(other_parts):
+        if self_len < other_len:
             raise ValueError(f"{str(self)!r} is not relative to {str(other)!r}")
 
-        for i, part in enumerate(other_parts):
-            if i >= len(self_parts) or self_parts[i] != part:
+        for i in range(other_len):
+            if self_parts[i] != other_parts[i]:
                 raise ValueError(f"{str(self)!r} is not relative to {str(other)!r}")
 
         # Return the remaining parts
-        remaining = self_parts[len(other_parts):]
+        cdef tuple remaining = self_parts[other_len:]
         if not remaining:
             return type(self)(".", allocator=self._allocator)
         return type(self)(*remaining, allocator=self._allocator)
