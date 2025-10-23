@@ -1,10 +1,14 @@
 # cython: language_level=3
 # cython: boundscheck=False
 # cython: wraparound=False
+# cython: infer_types=True
+# cython: cdivision=True
 """Cython implementation of allocators for fastpath."""
 
 from libc.stdlib cimport malloc, realloc, free
 from cpython.ref cimport Py_INCREF, Py_DECREF
+from cpython.dict cimport PyDict_GetItem, PyDict_SetItem
+from cpython.list cimport PyList_Append, PyList_GET_ITEM, PyList_GET_SIZE
 
 
 # ========================================================================
@@ -14,28 +18,29 @@ from cpython.ref cimport Py_INCREF, Py_DECREF
 cdef class StringPool:
     """String interning pool."""
 
-    cdef public object strings      # List of interned strings
-    cdef public object string_map   # Dict mapping strings to IDs
+    cdef public list strings        # List of interned strings (typed for performance)
+    cdef public dict string_map     # Dict mapping strings to IDs (typed for performance)
 
     def __cinit__(self):
         self.strings = []
         self.string_map = {}
 
-    cpdef intern(self, str s):
+    cpdef Py_ssize_t intern(self, str s):
         """Intern a string and return its ID."""
+        # Try to get existing ID - typed as dict allows PyDict_GetItem optimization
         cdef object existing = self.string_map.get(s)
         if existing is not None:
-            return existing
+            return <Py_ssize_t>existing
 
-        # Add new string
+        # Add new string - cache length to avoid repeated calls
         cdef Py_ssize_t string_id = len(self.strings)
         self.strings.append(s)
         self.string_map[s] = string_id
         return string_id
 
-    cpdef get_string(self, Py_ssize_t string_id):
+    cpdef str get_string(self, Py_ssize_t string_id):
         """Get the string associated with an ID."""
-        return self.strings[string_id]
+        return <str>self.strings[string_id]
 
     def __len__(self):
         return len(self.strings)
@@ -60,10 +65,10 @@ cdef class TreeAllocator:
     cdef TreeNode* nodes
     cdef Py_ssize_t node_count
     cdef Py_ssize_t node_capacity
-    cdef public object string_pool
+    cdef public StringPool string_pool  # Typed for better performance
     cdef public Py_ssize_t relative_root
     cdef public Py_ssize_t absolute_root
-    cdef public dict drive_roots
+    cdef public dict drive_roots         # Typed dict for optimization
 
     def __cinit__(self):
         self.nodes = NULL
@@ -254,8 +259,13 @@ cdef class PathAllocator:
         if len(parts) == 0:
             return self.tree.relative_root
 
-        # Split parts by separator (pathlib behavior)
-        split_parts = []
+        # Split parts by separator (pathlib behavior) - typed for performance
+        cdef list split_parts = []
+        cdef str part_str
+        cdef list sub_parts
+        cdef Py_ssize_t i
+        cdef str p
+
         for part in parts:
             part_str = str(part)
             if self._separator in part_str:
@@ -274,14 +284,14 @@ cdef class PathAllocator:
 
         # Determine root
         cdef Py_ssize_t current_idx
-        cdef str first_str = split_parts[0]
+        cdef str first_str = <str>split_parts[0]
 
         if first_str == '/':
             current_idx = self.tree.absolute_root
         else:
             current_idx = self.tree.relative_root
 
-        # Process each part
+        # Process each part - typed variables for performance
         cdef Py_ssize_t name_id
         cdef object child_idx
 
