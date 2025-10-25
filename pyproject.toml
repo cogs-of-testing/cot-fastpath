@@ -7,6 +7,16 @@ requires = [
 ]
 build-backend = "setuptools.build_meta"
 
+[tool.uv]
+cache-keys = [
+    { file = "pyproject.toml" },
+    { file = "setup.py" },
+    { file = "setup.cfg" },
+    { file = "src/fastpath/*.pyx" },
+    { file = "src/fastpath/*.pxd" },
+    { git = { commit = true } }
+]
+
 [project]
 name = "cot-fastpath"
 version = "0.1.0"
@@ -53,7 +63,7 @@ Issues = "https://github.com/RonnyPfannschmidt/cot-fastpath/issues"
 [tool.setuptools]
 packages = ["fastpath"]
 package-dir = {""="src"}
-package-data = {"fastpath" = ["py.typed"]}
+package-data = {"fastpath" = ["py.typed", "*.pyx", "*.pxd"]}
 
 [tool.setuptools_scm]
 write_to = "src/fastpath/_version.py"

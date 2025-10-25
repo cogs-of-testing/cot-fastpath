@@ -1,0 +1,10 @@
+# Include Cython source files for rebuilds
+include src/fastpath/*.pyx
+include src/fastpath/*.pxd
+
+# Include documentation
+include README.md
+include LICENSE
+
+# Include test files
+recursive-include testing *.py

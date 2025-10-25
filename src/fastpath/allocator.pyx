@@ -17,9 +17,7 @@ from cpython.list cimport PyList_Append, PyList_GET_ITEM, PyList_GET_SIZE
 
 cdef class StringPool:
     """String interning pool."""
-
-    cdef public list strings        # List of interned strings (typed for performance)
-    cdef public dict string_map     # Dict mapping strings to IDs (typed for performance)
+    # Attributes declared in allocator.pxd
 
     def __cinit__(self):
         self.strings = []
@@ -47,28 +45,13 @@ cdef class StringPool:
 
 
 # ========================================================================
-# TreeNode structure
-# ========================================================================
-
-cdef struct TreeNode:
-    Py_ssize_t parent_idx
-    Py_ssize_t name_id
-
-
-# ========================================================================
 # TreeAllocator implementation
 # ========================================================================
+# TreeNode structure declared in allocator.pxd
 
 cdef class TreeAllocator:
     """Tree allocator for paths."""
-
-    cdef TreeNode* nodes
-    cdef Py_ssize_t node_count
-    cdef Py_ssize_t node_capacity
-    cdef public StringPool string_pool  # Typed for better performance
-    cdef public Py_ssize_t relative_root
-    cdef public Py_ssize_t absolute_root
-    cdef public dict drive_roots         # Typed dict for optimization
+    # Attributes declared in allocator.pxd
 
     def __cinit__(self):
         self.nodes = NULL
@@ -223,11 +206,7 @@ cdef class TreeAllocator:
 
 cdef class PathAllocator:
     """Path allocator."""
-
-    cdef public StringPool string_pool
-    cdef public TreeAllocator tree
-    cdef public dict cache
-    cdef public str _separator
+    # Attributes declared in allocator.pxd
 
     def __cinit__(self):
         self.string_pool = None
@@ -388,3 +367,18 @@ cdef class PathAllocator:
             current = self.tree.nodes[current].parent_idx
 
         return current == self.tree.absolute_root
+
+
+# ========================================================================
+# Global default allocator
+# ========================================================================
+
+cdef PathAllocator _default_allocator = None
+
+
+cpdef PathAllocator get_default_allocator():
+    """Get or create the default allocator."""
+    global _default_allocator
+    if _default_allocator is None:
+        _default_allocator = PathAllocator()
+    return _default_allocator

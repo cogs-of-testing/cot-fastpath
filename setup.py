@@ -1,14 +1,23 @@
 """Setup script with Cython extension support."""
 
 from setuptools import setup, find_packages
+from setuptools.extension import Extension
 from Cython.Build import cythonize
 
 
-# Define Cython extensions
+# Define Cython extensions with explicit dependencies for cache invalidation
 extensions = cythonize(
     [
-        "src/fastpath/allocator.pyx",
-        "src/fastpath/path.pyx",
+        Extension(
+            "fastpath.allocator",
+            ["src/fastpath/allocator.pyx"],
+            depends=["src/fastpath/allocator.pxd"],
+        ),
+        Extension(
+            "fastpath.path",
+            ["src/fastpath/path.pyx"],
+            depends=["src/fastpath/allocator.pxd"],
+        ),
     ],
     compiler_directives={
         'language_level': "3",

@@ -5,18 +5,7 @@
 # cython: cdivision=True
 """Cython implementation of path classes for fastpath."""
 
-
-# Global default allocator
-_default_allocator = None
-
-
-def get_default_allocator():
-    """Get or create the default allocator."""
-    global _default_allocator
-    if _default_allocator is None:
-        from .allocator import PathAllocator
-        _default_allocator = PathAllocator()
-    return _default_allocator
+from fastpath.allocator cimport PathAllocator, get_default_allocator
 
 
 # ========================================================================
@@ -26,7 +15,7 @@ def get_default_allocator():
 cdef class PureFastPath:
     """Pure fast path implementation."""
 
-    cdef public object _allocator  # PathAllocator instance
+    cdef public PathAllocator _allocator  # Typed for better performance
     cdef public Py_ssize_t _node_idx
 
     def __cinit__(self):
