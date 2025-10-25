@@ -372,14 +372,52 @@ cdef class PathAllocator:
         return self.string_pool.get_string(name_id)
 
     def join(self, Py_ssize_t base_idx, *parts):
-        """Join path parts."""
-        # Get base parts
-        base_parts = list(self.get_parts(base_idx))
+        """Join path parts - optimized to avoid reconstructing from parts."""
+        if not parts:
+            return base_idx
 
-        # Combine with new parts
-        combined = base_parts + list(parts)
+        # Start from the base node
+        cdef Py_ssize_t current_idx = base_idx
+        cdef str part_str
+        cdef Py_ssize_t name_id
+        cdef object child_idx
+        cdef list sub_parts
 
-        return self.from_parts(*combined)
+        # Process each part
+        for part in parts:
+            part_str = str(part)
+
+            # Skip empty strings and dots
+            if not part_str or part_str == '.':
+                continue
+
+            # Handle separators in the part (pathlib behavior)
+            if self._separator in part_str:
+                # Split and process each sub-part
+                sub_parts = part_str.split(self._separator)
+                for part_str in sub_parts:
+                    if not part_str or part_str == '.':
+                        continue
+
+                    # Intern and find/create node
+                    name_id = self.string_pool.intern(part_str)
+                    child_idx = self.tree.find_child(current_idx, name_id)
+
+                    if child_idx is None:
+                        current_idx = self.tree._add_node(current_idx, name_id)
+                    else:
+                        current_idx = child_idx
+            else:
+                # Simple part without separator
+                name_id = self.string_pool.intern(part_str)
+                child_idx = self.tree.find_child(current_idx, name_id)
+
+                if child_idx is None:
+                    current_idx = self.tree._add_node(current_idx, name_id)
+                else:
+                    current_idx = child_idx
+
+        return current_idx
 
     cpdef stats(self):
         """Get allocator statistics."""
