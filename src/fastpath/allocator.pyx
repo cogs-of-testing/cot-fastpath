@@ -296,23 +296,53 @@ cdef class PathAllocator:
         return current_idx
 
     cpdef from_string(self, str path_str):
-        """Create path from string."""
+        """Create path from string - optimized to avoid double splitting."""
+        # Check cache first
+        cdef object cached = self.cache.get(path_str)
+        if cached is not None:
+            return cached
+
         # Handle special cases
         if path_str == '.':
             return self.tree.relative_root
         if path_str == '/':
             return self.tree.absolute_root
 
-        # Split path by separator
-        parts = path_str.split(self._separator)
+        # Split path by separator - typed for performance
+        cdef list parts = path_str.split(self._separator)
+        cdef bint is_absolute = parts and parts[0] == ''
 
-        # Filter out empty parts and dots (but keep first if absolute path)
-        if parts and parts[0] == '':
-            parts = ['/' if i == 0 else p for i, p in enumerate(parts) if p and p != '.' or i == 0]
+        # Determine root
+        cdef Py_ssize_t current_idx
+        if is_absolute:
+            current_idx = self.tree.absolute_root
         else:
-            parts = [p for p in parts if p and p != '.']
+            current_idx = self.tree.relative_root
 
-        return self.from_parts(parts)
+        # Process each part directly without re-splitting - typed variables
+        cdef str part_str
+        cdef Py_ssize_t name_id
+        cdef object child_idx
+
+        for part_str in parts:
+            # Skip empty parts, dots, and the root marker
+            if not part_str or part_str == '.' or part_str == '/':
+                continue
+
+            # Intern the part
+            name_id = self.string_pool.intern(part_str)
+
+            # Find or create child node
+            child_idx = self.tree.find_child(current_idx, name_id)
+
+            if child_idx is None:
+                current_idx = self.tree._add_node(current_idx, name_id)
+            else:
+                current_idx = child_idx
+
+        # Cache the result
+        self.cache[path_str] = current_idx
+        return current_idx
 
     cpdef get_parts(self, Py_ssize_t node_idx):
         """Get parts of a path."""
