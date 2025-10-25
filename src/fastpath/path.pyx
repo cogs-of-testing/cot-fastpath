@@ -63,14 +63,17 @@ cdef class PureFastPath:
         return f"PureFastPath({str(self)!r})"
 
     def __truediv__(self, other):
-        """Handle path joining with / operator."""
+        """Handle path joining with / operator - optimized."""
         if not isinstance(other, str):
             return NotImplemented
 
         cdef Py_ssize_t new_idx = self._allocator.join(self._node_idx, other)
 
-        # Create new path object with the new index
-        return type(self)(allocator=self._allocator, _node_idx=new_idx)
+        # Fast path: create new object directly without going through __init__
+        cdef PureFastPath result = type(self).__new__(type(self))
+        result._allocator = self._allocator
+        result._node_idx = new_idx
+        return result
 
     def __hash__(self):
         """Hash based on allocator and node index."""
