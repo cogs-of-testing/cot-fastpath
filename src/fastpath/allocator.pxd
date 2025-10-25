@@ -9,6 +9,7 @@ Implementation details remain in allocator.pyx.
 cdef struct TreeNode:
     Py_ssize_t parent_idx
     Py_ssize_t name_id
+    Py_ssize_t depth  # Depth from root for fast parts retrieval
 
 
 cdef class StringPool:

@@ -76,6 +76,7 @@ cdef class TreeAllocator:
         cdef Py_ssize_t empty_id = string_pool.intern("")
         self.nodes[0].parent_idx = -1
         self.nodes[0].name_id = empty_id
+        self.nodes[0].depth = 0
         self.relative_root = 0
         self.node_count = 1
 
@@ -83,6 +84,7 @@ cdef class TreeAllocator:
         cdef Py_ssize_t slash_id = string_pool.intern("/")
         self.nodes[1].parent_idx = -1
         self.nodes[1].name_id = slash_id
+        self.nodes[1].depth = 0
         self.absolute_root = 1
         self.node_count = 2
 
@@ -110,6 +112,8 @@ cdef class TreeAllocator:
         node_idx = self.node_count
         self.nodes[node_idx].parent_idx = parent_idx
         self.nodes[node_idx].name_id = name_id
+        # Calculate depth from parent
+        self.nodes[node_idx].depth = self.nodes[parent_idx].depth + 1
         self.node_count += 1
 
         return node_idx
@@ -119,7 +123,7 @@ cdef class TreeAllocator:
         return self._add_node(parent_idx, name_id)
 
     cpdef get_parts(self, Py_ssize_t node_idx):
-        """Get path parts for a node."""
+        """Get path parts for a node - optimized with depth field and pre-allocation."""
         if node_idx < 0 or node_idx >= self.node_count:
             raise IndexError("Invalid node index")
 
@@ -129,26 +133,33 @@ cdef class TreeAllocator:
         if node_idx == self.relative_root:
             return ()
 
-        # Count depth
-        cdef Py_ssize_t depth = 0
+        # Get depth directly from node - O(1) instead of O(n)
+        cdef Py_ssize_t depth = self.nodes[node_idx].depth
+
+        # Walk up to find if absolute
         cdef Py_ssize_t curr = node_idx
         while self.nodes[curr].parent_idx >= 0:
-            depth += 1
             curr = self.nodes[curr].parent_idx
-
-        # Check if path is absolute (root is absolute_root)
         cdef bint is_absolute = (curr == self.absolute_root)
 
-        # Build parts list
-        parts = []
-        if is_absolute:
-            parts.append('/')
+        # Pre-allocate list with exact size - avoids resizing
+        cdef Py_ssize_t parts_size = depth + (1 if is_absolute else 0)
+        cdef list parts = [None] * parts_size
+        cdef str name
+        cdef Py_ssize_t i
 
+        # Fill list backwards from the end - avoids insert() and reverse()
         curr = node_idx
-        for i in range(depth):
+        i = parts_size - 1
+        while i >= (1 if is_absolute else 0):
             name = self.string_pool.get_string(self.nodes[curr].name_id)
-            parts.insert(1 if is_absolute else 0, name)
+            parts[i] = name
             curr = self.nodes[curr].parent_idx
+            i -= 1
+
+        # Add root marker for absolute paths
+        if is_absolute:
+            parts[0] = '/'
 
         return tuple(parts)
 
