@@ -31,6 +31,7 @@ cdef class TreeAllocator:
     cdef public Py_ssize_t relative_root
     cdef public Py_ssize_t absolute_root
     cdef public dict drive_roots
+    cdef dict children_map  # Fast child lookup: (parent_idx, name_id) -> child_idx
 
     # Internal C method
     cdef Py_ssize_t _add_node(self, Py_ssize_t parent_idx, Py_ssize_t name_id) except -1

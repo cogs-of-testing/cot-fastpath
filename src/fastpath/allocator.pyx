@@ -61,6 +61,7 @@ cdef class TreeAllocator:
         self.relative_root = -1
         self.absolute_root = -1
         self.drive_roots = {}
+        self.children_map = {}  # Fast child lookup
 
     def __init__(self, string_pool):
         self.string_pool = string_pool
@@ -116,6 +117,9 @@ cdef class TreeAllocator:
         self.nodes[node_idx].depth = self.nodes[parent_idx].depth + 1
         self.node_count += 1
 
+        # Add to children map for O(1) lookup
+        self.children_map[(parent_idx, name_id)] = node_idx
+
         return node_idx
 
     cpdef add_node(self, Py_ssize_t parent_idx, Py_ssize_t name_id):
@@ -164,13 +168,8 @@ cdef class TreeAllocator:
         return tuple(parts)
 
     cpdef find_child(self, Py_ssize_t parent_idx, Py_ssize_t name_id):
-        """Find a child node by parent and name."""
-        cdef Py_ssize_t i
-        for i in range(self.node_count):
-            if (self.nodes[i].parent_idx == parent_idx and
-                self.nodes[i].name_id == name_id):
-                return i
-        return None
+        """Find a child node by parent and name - O(1) with hashmap."""
+        return self.children_map.get((parent_idx, name_id))
 
     cpdef get_parent_idx(self, Py_ssize_t node_idx):
         """Get parent index of a node."""
