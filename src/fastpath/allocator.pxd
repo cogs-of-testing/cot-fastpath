@@ -32,6 +32,8 @@ cdef class TreeAllocator:
     cdef public Py_ssize_t absolute_root
     cdef public dict drive_roots
     cdef dict children_map  # Fast child lookup: (parent_idx, name_id) -> child_idx
+    # node_idx -> rendered path string, None until first requested; roots are pre-filled
+    cdef list node_strs
 
     # Internal C method
     cdef Py_ssize_t _add_node(self, Py_ssize_t parent_idx, Py_ssize_t name_id) except -1
@@ -56,6 +58,7 @@ cdef class PathAllocator:
     # Public methods
     cpdef from_string(self, str path_str)
     cpdef get_parts(self, Py_ssize_t node_idx)
+    cpdef str get_str(self, Py_ssize_t node_idx)
     cpdef get_parent(self, Py_ssize_t node_idx)
     cpdef get_name(self, Py_ssize_t node_idx)
     cpdef stats(self)

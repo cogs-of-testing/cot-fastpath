@@ -47,16 +47,11 @@ cdef class PureFastPath:
 
     def __str__(self):
         """Get string representation."""
-        cdef tuple parts = self._allocator.get_parts(self._node_idx)
-        if not parts:
-            return "."
-        cdef str separator = self._allocator._separator
-        # Handle absolute paths specially
-        if parts and parts[0] == '/':
-            if len(parts) == 1:
-                return '/'
-            return separator + separator.join(parts[1:])
-        return separator.join(parts)
+        return self._allocator.get_str(self._node_idx)
+
+    def __fspath__(self):
+        """Return the path string for os-level APIs (os.PathLike)."""
+        return self._allocator.get_str(self._node_idx)
 
     def __repr__(self):
         """Get repr representation."""

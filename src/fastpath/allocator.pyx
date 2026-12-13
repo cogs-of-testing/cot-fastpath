@@ -62,6 +62,7 @@ cdef class TreeAllocator:
         self.absolute_root = -1
         self.drive_roots = {}
         self.children_map = {}  # Fast child lookup
+        self.node_strs = []
 
     def __init__(self, string_pool):
         self.string_pool = string_pool
@@ -88,6 +89,8 @@ cdef class TreeAllocator:
         self.nodes[1].depth = 0
         self.absolute_root = 1
         self.node_count = 2
+
+        self.node_strs = [".", "/"]
 
     def __dealloc__(self):
         if self.nodes != NULL:
@@ -116,6 +119,7 @@ cdef class TreeAllocator:
         # Calculate depth from parent
         self.nodes[node_idx].depth = self.nodes[parent_idx].depth + 1
         self.node_count += 1
+        self.node_strs.append(None)
 
         # Add to children map for O(1) lookup
         self.children_map[(parent_idx, name_id)] = node_idx
@@ -333,10 +337,17 @@ cdef class PathAllocator:
         cdef str part_str
         cdef Py_ssize_t name_id
         cdef object child_idx
+        # The input is already the rendered form unless some part is dropped
+        # (apart from the empty part before a leading separator).
+        cdef bint canonical = True
+        cdef Py_ssize_t pos = -1
 
         for part_str in parts:
+            pos += 1
             # Skip empty parts, dots, and the root marker
             if not part_str or part_str == '.' or part_str == '/':
+                if not (pos == 0 and is_absolute):
+                    canonical = False
                 continue
 
             # Intern the part
@@ -350,6 +361,9 @@ cdef class PathAllocator:
             else:
                 current_idx = child_idx
 
+        if canonical and self.tree.node_strs[current_idx] is None:
+            self.tree.node_strs[current_idx] = path_str
+
         # Cache the result
         self.cache[path_str] = current_idx
         return current_idx
@@ -357,6 +371,39 @@ cdef class PathAllocator:
     cpdef get_parts(self, Py_ssize_t node_idx):
         """Get parts of a path."""
         return self.tree.get_parts(node_idx)
+
+    cpdef str get_str(self, Py_ssize_t node_idx):
+        """Rendered path string for a node, computed once and then cached."""
+        if node_idx < 0 or node_idx >= self.tree.node_count:
+            raise IndexError("Invalid node index")
+
+        cdef list strs = self.tree.node_strs
+        cdef object cached = strs[node_idx]
+        if cached is not None:
+            return <str>cached
+
+        # Walk up to the nearest ancestor with a rendered string; roots always have one.
+        cdef list names = []
+        cdef Py_ssize_t curr = node_idx
+        cdef object ancestor = cached
+        while ancestor is None:
+            names.append(self.string_pool.get_string(self.tree.nodes[curr].name_id))
+            curr = self.tree.nodes[curr].parent_idx
+            ancestor = strs[curr]
+        names.reverse()
+
+        cdef str tail = self._separator.join(names)
+        cdef str prefix = <str>ancestor
+        cdef str result
+        if curr == self.tree.relative_root:
+            result = tail
+        elif prefix.endswith(self._separator):
+            result = prefix + tail
+        else:
+            result = prefix + self._separator + tail
+
+        strs[node_idx] = result
+        return result
 
     cpdef get_parent(self, Py_ssize_t node_idx):
         """Get parent node index."""

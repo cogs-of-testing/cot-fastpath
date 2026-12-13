@@ -444,3 +444,53 @@ class TestEdgeCases:
         fast_path = FastPath(std_path)
 
         assert str(fast_path) == str(std_path)
+
+
+class TestStringRendering:
+    """str() and os.fspath() come from the per-node string cache."""
+
+    @pytest.mark.parametrize(
+        "raw",
+        [
+            "/a/b/c.txt",
+            "a/b",
+            "/",
+            ".",
+            "a//b",
+            "./a/./b/",
+            "/a/b/",
+            pytest.param(
+                "",
+                marks=pytest.mark.xfail(reason="from_string reads the empty string as absolute"),
+            ),
+            pytest.param(
+                "//a",
+                marks=pytest.mark.xfail(
+                    reason="POSIX keeps a leading double slash; fastpath drops it"
+                ),
+            ),
+        ],
+    )
+    def test_str_matches_pathlib(self, raw: str) -> None:
+        assert str(PureFastPath(raw)) == str(StdPurePath(raw))
+
+    def test_fspath_matches_str(self) -> None:
+        path = FastPath("/usr/lib/python3/site.py")
+        assert os.fspath(path) == str(path) == "/usr/lib/python3/site.py"
+
+    def test_fspath_accepted_by_os(self, temp_dir: str) -> None:
+        path = FastPath(temp_dir) / "file.txt"
+        with open(path, "w") as f:
+            f.write("data")
+        assert os.path.exists(path)
+
+    def test_non_canonical_input_is_not_cached_verbatim(self) -> None:
+        assert str(PureFastPath("x/./y//z/")) == "x/y/z"
+        assert str(PureFastPath("x/y/z")) == "x/y/z"
+
+    def test_derived_paths_render_from_ancestor(self) -> None:
+        base = PureFastPath("/root/dir")
+        child = base / "sub" / "leaf.py"
+        assert str(child) == "/root/dir/sub/leaf.py"
+        assert str(child.parent) == "/root/dir/sub"
+        assert str(PureFastPath("rel") / "x") == "rel/x"
