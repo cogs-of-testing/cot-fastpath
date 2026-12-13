@@ -8,6 +8,7 @@
 from libc.stdlib cimport malloc, realloc, free
 from cpython.ref cimport Py_INCREF, Py_DECREF
 from cpython.dict cimport PyDict_GetItem, PyDict_SetItem
+from cpython.object cimport PyObject
 from cpython.list cimport PyList_Append, PyList_GET_ITEM, PyList_GET_SIZE
 
 
@@ -61,7 +62,7 @@ cdef class TreeAllocator:
         self.relative_root = -1
         self.absolute_root = -1
         self.drive_roots = {}
-        self.children_map = {}  # Fast child lookup
+        self.children = []
         self.node_strs = []
 
     def __init__(self, string_pool):
@@ -91,6 +92,7 @@ cdef class TreeAllocator:
         self.node_count = 2
 
         self.node_strs = [".", "/"]
+        self.children = [None, None]
 
     def __dealloc__(self):
         if self.nodes != NULL:
@@ -120,11 +122,26 @@ cdef class TreeAllocator:
         self.nodes[node_idx].depth = self.nodes[parent_idx].depth + 1
         self.node_count += 1
         self.node_strs.append(None)
+        self.children.append(None)
 
-        # Add to children map for O(1) lookup
-        self.children_map[(parent_idx, name_id)] = node_idx
+        # Key by the pooled string so the dict does not keep a second copy alive.
+        cdef object siblings = self.children[parent_idx]
+        if siblings is None:
+            siblings = {}
+            self.children[parent_idx] = siblings
+        (<dict>siblings)[self.string_pool.strings[name_id]] = node_idx
 
         return node_idx
+
+    cdef Py_ssize_t _child(self, Py_ssize_t parent_idx, str name) except -1:
+        """Index of the child called name, created if missing. Interns only on creation."""
+        cdef object siblings = self.children[parent_idx]
+        cdef PyObject* found
+        if siblings is not None:
+            found = PyDict_GetItem(<dict>siblings, name)
+            if found != NULL:
+                return <Py_ssize_t><object>found
+        return self._add_node(parent_idx, self.string_pool.intern(name))
 
     cpdef add_node(self, Py_ssize_t parent_idx, Py_ssize_t name_id):
         """Add a new node to the tree."""
@@ -172,8 +189,11 @@ cdef class TreeAllocator:
         return tuple(parts)
 
     cpdef find_child(self, Py_ssize_t parent_idx, Py_ssize_t name_id):
-        """Find a child node by parent and name - O(1) with hashmap."""
-        return self.children_map.get((parent_idx, name_id))
+        """Find a child node by parent and name id; None if there is none."""
+        cdef object siblings = self.children[parent_idx]
+        if siblings is None:
+            return None
+        return (<dict>siblings).get(self.string_pool.strings[name_id])
 
     cpdef get_parent_idx(self, Py_ssize_t node_idx):
         """Get parent index of a node."""
@@ -285,8 +305,6 @@ cdef class PathAllocator:
             current_idx = self.tree.relative_root
 
         # Process each part - typed variables for performance
-        cdef Py_ssize_t name_id
-        cdef object child_idx
 
         for part_str in split_parts:
             # Skip empty parts and dots, but not the root marker
@@ -296,16 +314,7 @@ cdef class PathAllocator:
             if part_str == '/':
                 continue
 
-            # Intern the part
-            name_id = self.string_pool.intern(part_str)
-
-            # Find or create child node
-            child_idx = self.tree.find_child(current_idx, name_id)
-
-            if child_idx is None:
-                current_idx = self.tree._add_node(current_idx, name_id)
-            else:
-                current_idx = child_idx
+            current_idx = self.tree._child(current_idx, part_str)
 
         return current_idx
 
@@ -335,8 +344,6 @@ cdef class PathAllocator:
 
         # Process each part directly without re-splitting - typed variables
         cdef str part_str
-        cdef Py_ssize_t name_id
-        cdef object child_idx
         # The input is already the rendered form unless some part is dropped
         # (apart from the empty part before a leading separator).
         cdef bint canonical = True
@@ -350,16 +357,7 @@ cdef class PathAllocator:
                     canonical = False
                 continue
 
-            # Intern the part
-            name_id = self.string_pool.intern(part_str)
-
-            # Find or create child node
-            child_idx = self.tree.find_child(current_idx, name_id)
-
-            if child_idx is None:
-                current_idx = self.tree._add_node(current_idx, name_id)
-            else:
-                current_idx = child_idx
+            current_idx = self.tree._child(current_idx, part_str)
 
         if canonical and self.tree.node_strs[current_idx] is None:
             self.tree.node_strs[current_idx] = path_str
@@ -436,8 +434,6 @@ cdef class PathAllocator:
         # Start from the base node
         cdef Py_ssize_t current_idx = base_idx
         cdef str part_str
-        cdef Py_ssize_t name_id
-        cdef object child_idx
         cdef list sub_parts
 
         # Process each part
@@ -456,23 +452,10 @@ cdef class PathAllocator:
                     if not part_str or part_str == '.':
                         continue
 
-                    # Intern and find/create node
-                    name_id = self.string_pool.intern(part_str)
-                    child_idx = self.tree.find_child(current_idx, name_id)
-
-                    if child_idx is None:
-                        current_idx = self.tree._add_node(current_idx, name_id)
-                    else:
-                        current_idx = child_idx
+                    current_idx = self.tree._child(current_idx, part_str)
             else:
                 # Simple part without separator
-                name_id = self.string_pool.intern(part_str)
-                child_idx = self.tree.find_child(current_idx, name_id)
-
-                if child_idx is None:
-                    current_idx = self.tree._add_node(current_idx, name_id)
-                else:
-                    current_idx = child_idx
+                current_idx = self.tree._child(current_idx, part_str)
 
         return current_idx
 
