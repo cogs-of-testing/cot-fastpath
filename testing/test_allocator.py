@@ -220,7 +220,6 @@ class TestPathAllocator:
         stats = allocator.stats()
         assert "string_count" in stats
         assert "node_count" in stats
-        assert "cache_size" in stats
         assert stats["string_count"] > 0
         assert stats["node_count"] > 0
 

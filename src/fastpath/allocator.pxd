@@ -54,7 +54,6 @@ cdef class PathAllocator:
     # Public attributes that path.pyx needs to access
     cdef public StringPool string_pool
     cdef public TreeAllocator tree
-    cdef public dict cache
     cdef public str _separator
 
     # Public methods

@@ -245,7 +245,6 @@ cdef class PathAllocator:
     def __cinit__(self):
         self.string_pool = None
         self.tree = None
-        self.cache = {}
         self._separator = "/"
 
     def __init__(self, str separator="/"):
@@ -257,8 +256,6 @@ cdef class PathAllocator:
         # Create tree allocator
         self.tree = TreeAllocator(self.string_pool)
 
-        # Create cache
-        self.cache = {}
 
     def from_parts(self, *parts, **kwargs):
         """Create path from parts (accepts varargs or single iterable)."""
@@ -320,11 +317,6 @@ cdef class PathAllocator:
 
     cpdef from_string(self, str path_str):
         """Create path from string - optimized to avoid double splitting."""
-        # Check cache first
-        cdef object cached = self.cache.get(path_str)
-        if cached is not None:
-            return cached
-
         # Handle special cases
         if path_str == '.':
             return self.tree.relative_root
@@ -362,8 +354,6 @@ cdef class PathAllocator:
         if canonical and self.tree.node_strs[current_idx] is None:
             self.tree.node_strs[current_idx] = path_str
 
-        # Cache the result
-        self.cache[path_str] = current_idx
         return current_idx
 
     cpdef get_parts(self, Py_ssize_t node_idx):
@@ -464,7 +454,6 @@ cdef class PathAllocator:
         return {
             'string_count': len(self.string_pool),
             'node_count': self.tree.node_count,
-            'cache_size': len(self.cache),
         }
 
     cpdef bint is_absolute(self, Py_ssize_t node_idx):

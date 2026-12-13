@@ -27,7 +27,6 @@ class TreeAllocator:
 class PathAllocator:
     string_pool: StringPool
     tree: TreeAllocator
-    cache: dict[str, int]
     _separator: str
     def __init__(self, separator: str = "/") -> None: ...
     def from_parts(self, *parts: object, **kwargs: object) -> int: ...
