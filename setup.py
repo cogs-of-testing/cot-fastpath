@@ -1,8 +1,9 @@
 """Setup script with Cython extension support."""
 
-from setuptools import setup, find_packages
-from setuptools.extension import Extension
 from Cython.Build import cythonize
+from setuptools import find_packages
+from setuptools import setup
+from setuptools.extension import Extension
 
 
 # Define Cython extensions with explicit dependencies for cache invalidation
@@ -20,11 +21,11 @@ extensions = cythonize(
         ),
     ],
     compiler_directives={
-        'language_level': "3",
-        'boundscheck': False,
-        'wraparound': False,
-        'cdivision': True,
-        'embedsignature': True,
+        "language_level": "3",
+        "boundscheck": False,
+        "wraparound": False,
+        "cdivision": True,
+        "embedsignature": True,
     },
 )
 

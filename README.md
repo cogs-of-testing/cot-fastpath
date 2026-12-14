@@ -48,8 +48,8 @@ path2 = FastPath("/home/user/downloads")
 # Standard pathlib operations
 file_path = path1 / "report.pdf"
 print(file_path.parent)  # /home/user/documents
-print(file_path.name)     # report.pdf
-print(file_path.suffix)   # .pdf
+print(file_path.name)  # report.pdf
+print(file_path.suffix)  # .pdf
 
 # File operations
 if file_path.exists():

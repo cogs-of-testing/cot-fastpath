@@ -1,13 +1,10 @@
 """Compatibility tests comparing FastPath with pathlib.Path."""
 
+from collections.abc import Generator
 import os
-import tempfile
 from pathlib import Path as StdPath
 from pathlib import PurePath as StdPurePath
-from typing import Any
-from typing import Callable
-from typing import Generator
-from typing import Tuple
+import tempfile
 
 import pytest
 
@@ -23,7 +20,7 @@ def temp_dir() -> Generator[str, None, None]:
 
 
 @pytest.fixture
-def path_pairs(temp_dir: str) -> list[Tuple[StdPath, FastPath]]:
+def path_pairs(temp_dir: str) -> list[tuple[StdPath, FastPath]]:
     """Generate pairs of standard and fast paths for testing."""
     return [
         (StdPath("."), FastPath(".")),
@@ -38,7 +35,7 @@ def path_pairs(temp_dir: str) -> list[Tuple[StdPath, FastPath]]:
 
 
 @pytest.fixture
-def pure_path_pairs() -> list[Tuple[StdPurePath, PureFastPath]]:
+def pure_path_pairs() -> list[tuple[StdPurePath, PureFastPath]]:
     """Generate pairs of pure paths for testing."""
     return [
         (StdPurePath("."), PureFastPath(".")),
@@ -54,22 +51,22 @@ def pure_path_pairs() -> list[Tuple[StdPurePath, PureFastPath]]:
 class TestPurePathCompatibility:
     """Test pure path operations match pathlib behavior."""
 
-    def test_parts(self, pure_path_pairs: list[Tuple[StdPurePath, PureFastPath]]) -> None:
+    def test_parts(self, pure_path_pairs: list[tuple[StdPurePath, PureFastPath]]) -> None:
         """Test that parts match between implementations."""
         for std_path, fast_path in pure_path_pairs:
             assert fast_path.parts == std_path.parts, f"Parts mismatch for {std_path}"
 
-    def test_parent(self, pure_path_pairs: list[Tuple[StdPurePath, PureFastPath]]) -> None:
+    def test_parent(self, pure_path_pairs: list[tuple[StdPurePath, PureFastPath]]) -> None:
         """Test that parent property matches."""
         for std_path, fast_path in pure_path_pairs:
             assert str(fast_path.parent) == str(std_path.parent), f"Parent mismatch for {std_path}"
 
-    def test_name(self, pure_path_pairs: list[Tuple[StdPurePath, PureFastPath]]) -> None:
+    def test_name(self, pure_path_pairs: list[tuple[StdPurePath, PureFastPath]]) -> None:
         """Test that name property matches."""
         for std_path, fast_path in pure_path_pairs:
             assert fast_path.name == std_path.name, f"Name mismatch for {std_path}"
 
-    def test_suffix(self, pure_path_pairs: list[Tuple[StdPurePath, PureFastPath]]) -> None:
+    def test_suffix(self, pure_path_pairs: list[tuple[StdPurePath, PureFastPath]]) -> None:
         """Test that suffix property matches."""
         test_paths = [
             ("file.txt", ".txt"),
@@ -83,7 +80,7 @@ class TestPurePathCompatibility:
             fast_path = PureFastPath(path_str)
             assert fast_path.suffix == std_path.suffix == expected_suffix
 
-    def test_stem(self, pure_path_pairs: list[Tuple[StdPurePath, PureFastPath]]) -> None:
+    def test_stem(self, pure_path_pairs: list[tuple[StdPurePath, PureFastPath]]) -> None:
         """Test that stem property matches."""
         test_paths = [
             ("file.txt", "file"),
@@ -102,7 +99,7 @@ class TestPurePathCompatibility:
             (("/home", "user"), "/home/user"),
             (("relative", "path", "here"), "relative/path/here"),
             (("/", "absolute"), "/absolute"),
-            ((".", "current"), "./current" if os.name != 'nt' else ".\\current"),
+            ((".", "current"), "./current" if os.name != "nt" else ".\\current"),
         ]
 
         for parts, _ in test_cases:
@@ -121,7 +118,9 @@ class TestPurePathCompatibility:
 
         assert str(fast_path) == str(std_path)
 
-    def test_str_representation(self, pure_path_pairs: list[Tuple[StdPurePath, PureFastPath]]) -> None:
+    def test_str_representation(
+        self, pure_path_pairs: list[tuple[StdPurePath, PureFastPath]]
+    ) -> None:
         """Test string representation matches."""
         for std_path, fast_path in pure_path_pairs:
             assert str(fast_path) == str(std_path)
@@ -172,6 +171,7 @@ class TestPurePathCompatibility:
             fast_relative = fast_full.relative_to(fast_base)
 
             assert str(fast_relative) == str(std_relative)
+            assert str(fast_relative) == expected_relative
 
     def test_is_relative_to(self) -> None:
         """Test is_relative_to method."""
@@ -238,13 +238,13 @@ class TestFastPathCompatibility:
         std_path = StdPath(test_file)
         fast_path = FastPath(test_file)
 
-        assert fast_path.exists() == std_path.exists() == True
+        assert fast_path.exists() == std_path.exists() is True
 
         # Test non-existent file
         std_path2 = StdPath(os.path.join(temp_dir, "nonexistent.txt"))
         fast_path2 = FastPath(os.path.join(temp_dir, "nonexistent.txt"))
 
-        assert fast_path2.exists() == std_path2.exists() == False
+        assert fast_path2.exists() == std_path2.exists() is False
 
     def test_is_file_is_dir(self, temp_dir: str) -> None:
         """Test is_file and is_dir methods."""
@@ -259,14 +259,14 @@ class TestFastPathCompatibility:
         # Test file
         file_std = StdPath(test_file)
         file_fast = FastPath(test_file)
-        assert file_fast.is_file() == file_std.is_file() == True
-        assert file_fast.is_dir() == file_std.is_dir() == False
+        assert file_fast.is_file() == file_std.is_file() is True
+        assert file_fast.is_dir() == file_std.is_dir() is False
 
         # Test directory
         dir_std = StdPath(test_dir)
         dir_fast = FastPath(test_dir)
-        assert dir_fast.is_file() == dir_std.is_file() == False
-        assert dir_fast.is_dir() == dir_std.is_dir() == True
+        assert dir_fast.is_file() == dir_std.is_file() is False
+        assert dir_fast.is_dir() == dir_std.is_dir() is True
 
     def test_mkdir(self, temp_dir: str) -> None:
         """Test mkdir method."""
@@ -336,8 +336,8 @@ class TestFastPathCompatibility:
         std_path = StdPath(temp_dir)
         fast_path = FastPath(temp_dir)
 
-        std_contents = set(p.name for p in std_path.iterdir())
-        fast_contents = set(p.name for p in fast_path.iterdir())
+        std_contents = {p.name for p in std_path.iterdir()}
+        fast_contents = {p.name for p in fast_path.iterdir()}
 
         assert fast_contents == std_contents
         assert len(fast_contents) == len(files) + len(dirs)

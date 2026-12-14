@@ -2,9 +2,9 @@
 """Compare benchmark results between FastPath and standard pathlib."""
 
 import json
-import sys
 from pathlib import Path
-from typing import Dict, Any, Optional
+from typing import Any
+from typing import Optional
 
 
 def format_time(seconds: float) -> str:
@@ -39,7 +39,9 @@ def compare_benchmarks(json_file: Optional[Path] = None) -> None:
         benchmark_dir = Path(".benchmarks")
         if not benchmark_dir.exists():
             print("No .benchmarks directory found. Run benchmarks first:")
-            print("  uv run pytest testing/test_performance.py --benchmark-only --benchmark-save=comparison")
+            print(
+                "  uv run pytest testing/test_performance.py --benchmark-only --benchmark-save=comparison"
+            )
             return
 
         # Find the most recent JSON file
@@ -56,7 +58,7 @@ def compare_benchmarks(json_file: Optional[Path] = None) -> None:
         data = json.load(f)
 
     # Group benchmarks by test name and implementation
-    results: Dict[str, Dict[str, Any]] = {}
+    results: dict[str, dict[str, Any]] = {}
 
     for bench in data.get("benchmarks", []):
         # Extract test name and implementation from parametrized test
@@ -127,8 +129,10 @@ def compare_benchmarks(json_file: Optional[Path] = None) -> None:
         if len(display_name) > 38:
             display_name = display_name[:35] + "..."
 
-        print(f"{display_name:<40} {format_time(std_time):>12} {format_time(fast_time):>12} "
-              f"{speedup:>9.2f}x {status:<15}")
+        print(
+            f"{display_name:<40} {format_time(std_time):>12} {format_time(fast_time):>12} "
+            f"{speedup:>9.2f}x {status:<15}"
+        )
 
     # Print summary statistics
     if speedups:
@@ -146,7 +150,7 @@ def compare_benchmarks(json_file: Optional[Path] = None) -> None:
         similar_count = sum(1 for s in speedups if 0.9 <= s <= 1.1)
         slower_count = sum(1 for s in speedups if s < 0.9)
 
-        print(f"\n  Performance breakdown:")
+        print("\n  Performance breakdown:")
         print(f"    Faster:  {faster_count}/{len(speedups)} tests")
         print(f"    Similar: {similar_count}/{len(speedups)} tests")
         print(f"    Slower:  {slower_count}/{len(speedups)} tests")

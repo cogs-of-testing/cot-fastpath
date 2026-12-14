@@ -1,20 +1,18 @@
 """Benchmarks comparing FastPath with pathlib.Path."""
 
 import gc
-import sys
 from pathlib import Path as StdPath
+import sys
 from typing import Any
-from typing import Type
 from typing import Union
 
 import pytest
 
-import fastpath
 from fastpath import FastPath
 from fastpath import PathAllocator
 
 
-PathClass = Union[Type[StdPath], Type[FastPath]]
+PathClass = Union[type[StdPath], type[FastPath]]
 
 
 class TestCreationBenchmarks:
@@ -90,10 +88,7 @@ class TestOperationBenchmarks:
     )
     def test_parts_access(self, benchmark: Any, path_cls: PathClass) -> None:
         """Benchmark parts access for paths."""
-        paths = [
-            path_cls(f"/home/user/dir{i}/subdir/file{i}.txt")
-            for i in range(100)
-        ]
+        paths = [path_cls(f"/home/user/dir{i}/subdir/file{i}.txt") for i in range(100)]
 
         def access_parts() -> list[tuple[str, ...]]:
             return [p.parts for p in paths]
@@ -123,7 +118,7 @@ class TestMemoryBenchmarks:
                 path = path_cls(f"/home/user/projects/repo{i % 100}/src/module{i % 50}/file{i}.py")
                 paths.append(path)
 
-            current, peak = tracemalloc.get_traced_memory()
+            _current, peak = tracemalloc.get_traced_memory()
             tracemalloc.stop()
             return paths, peak
 
@@ -155,12 +150,7 @@ class TestAllocatorBenchmarks:
         def construct_paths() -> list[int]:
             indices = []
             for i in range(1000):
-                idx = allocator.from_parts(
-                    "home",
-                    "user",
-                    f"dir{i % 10}",
-                    f"file{i}.txt"
-                )
+                idx = allocator.from_parts("home", "user", f"dir{i % 10}", f"file{i}.txt")
                 indices.append(idx)
             return indices
 
@@ -174,11 +164,7 @@ class TestAllocatorBenchmarks:
         indices = []
         for i in range(100):
             idx = allocator.from_parts(
-                "root",
-                f"level1_{i % 5}",
-                f"level2_{i % 10}",
-                f"level3_{i % 20}",
-                f"file{i}.txt"
+                "root", f"level1_{i % 5}", f"level2_{i % 10}", f"level3_{i % 20}", f"file{i}.txt"
             )
             indices.append(idx)
 

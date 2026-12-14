@@ -63,7 +63,7 @@ Issues = "https://github.com/RonnyPfannschmidt/cot-fastpath/issues"
 [tool.setuptools]
 packages = ["fastpath"]
 package-dir = {""="src"}
-package-data = {"fastpath" = ["py.typed", "*.pyx", "*.pxd"]}
+package-data = {"fastpath" = ["py.typed", "*.pyi", "*.pyx", "*.pxd"]}
 
 [tool.setuptools_scm]
 write_to = "src/fastpath/_version.py"

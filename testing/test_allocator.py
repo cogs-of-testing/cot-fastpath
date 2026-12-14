@@ -1,12 +1,11 @@
 """Tests for the allocator module."""
 
-import pytest
-from pathlib import Path as StdPath, PurePath as StdPurePath
+from pathlib import PurePath as StdPurePath
 
+from fastpath import ROOT_PARENT
 from fastpath import PathAllocator
 from fastpath import StringPool
 from fastpath import TreeAllocator
-from fastpath import ROOT_PARENT
 
 
 class TestStringPool:
@@ -156,15 +155,15 @@ class TestPathAllocator:
 
         idx1 = allocator.from_string("/home/user/documents")
         assert allocator.get_parts(idx1) == ("/", "home", "user", "documents")
-        assert allocator.is_absolute(idx1) == True
+        assert allocator.is_absolute(idx1) is True
 
         idx2 = allocator.from_string("relative/path")
         assert allocator.get_parts(idx2) == ("relative", "path")
-        assert allocator.is_absolute(idx2) == False
+        assert allocator.is_absolute(idx2) is False
 
         idx3 = allocator.from_string("/")
         assert idx3 == allocator.tree.absolute_root
-        assert allocator.is_absolute(idx3) == True
+        assert allocator.is_absolute(idx3) is True
 
     def test_caching(self) -> None:
         """Test that identical paths share the same index."""
