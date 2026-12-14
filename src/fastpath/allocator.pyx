@@ -5,11 +5,9 @@
 # cython: cdivision=True
 """Cython implementation of allocators for fastpath."""
 
-from libc.stdlib cimport malloc, realloc, free
-from cpython.ref cimport Py_INCREF, Py_DECREF
-from cpython.dict cimport PyDict_GetItem, PyDict_SetItem
-from cpython.object cimport PyObject
-from cpython.list cimport PyList_Append, PyList_GET_ITEM, PyList_GET_SIZE
+from libc.stdint cimport INT32_MAX, int32_t, uint32_t, uint64_t
+from libc.string cimport memset
+from cpython.mem cimport PyMem_Free, PyMem_Malloc, PyMem_Realloc
 
 
 # ========================================================================
@@ -50,6 +48,20 @@ cdef class StringPool:
 # ========================================================================
 # TreeNode structure declared in allocator.pxd
 
+cdef uint64_t _GOLDEN = 0x9E3779B97F4A7C15
+cdef uint64_t _MIX = 0xFF51AFD7ED558CCD
+cdef Py_ssize_t _INITIAL_NODES = 128
+cdef Py_ssize_t _INITIAL_SLOTS = 256
+
+
+cdef inline uint32_t _slot_hash(Py_ssize_t parent_idx, Py_hash_t name_hash) noexcept:
+    cdef uint64_t x = (<uint64_t>name_hash) ^ ((<uint64_t>parent_idx) * _GOLDEN)
+    x ^= x >> 33
+    x *= _MIX
+    x ^= x >> 33
+    return <uint32_t>x
+
+
 cdef class TreeAllocator:
     """Tree allocator for paths."""
     # Attributes declared in allocator.pxd
@@ -58,89 +70,134 @@ cdef class TreeAllocator:
         self.nodes = NULL
         self.node_count = 0
         self.node_capacity = 0
+        self.slots = NULL
+        self.slot_mask = 0
+        self.slot_used = 0
         self.string_pool = None
         self.relative_root = -1
         self.absolute_root = -1
         self.drive_roots = {}
-        self.children = []
-        self.node_strs = []
+        self.node_strs = None
 
-    def __init__(self, string_pool):
+    def __init__(self, string_pool, bint cache_strings=True):
         self.string_pool = string_pool
 
-        # Initialize nodes array
-        self.node_capacity = 128
-        self.nodes = <TreeNode*>malloc(self.node_capacity * sizeof(TreeNode))
+        self.node_capacity = _INITIAL_NODES
+        self.nodes = <TreeNode*>PyMem_Malloc(self.node_capacity * sizeof(TreeNode))
         if self.nodes == NULL:
             raise MemoryError()
+        self._alloc_slots(_INITIAL_SLOTS)
 
-        # Add root nodes
         # Relative root with empty string
-        cdef Py_ssize_t empty_id = string_pool.intern("")
         self.nodes[0].parent_idx = -1
-        self.nodes[0].name_id = empty_id
+        self.nodes[0].name_id = string_pool.intern("")
         self.nodes[0].depth = 0
         self.relative_root = 0
-        self.node_count = 1
 
         # Absolute root with "/"
-        cdef Py_ssize_t slash_id = string_pool.intern("/")
         self.nodes[1].parent_idx = -1
-        self.nodes[1].name_id = slash_id
+        self.nodes[1].name_id = string_pool.intern("/")
         self.nodes[1].depth = 0
         self.absolute_root = 1
         self.node_count = 2
 
-        self.node_strs = [".", "/"]
-        self.children = [None, None]
+        if cache_strings:
+            self.node_strs = [".", "/"]
 
     def __dealloc__(self):
-        if self.nodes != NULL:
-            free(self.nodes)
+        PyMem_Free(self.nodes)
+        PyMem_Free(self.slots)
+
+    cdef int _alloc_slots(self, Py_ssize_t capacity) except -1:
+        """Point self.slots at a new empty table of capacity slots (a power of two).
+
+        The previous table is left to the caller, so a failed allocation changes nothing.
+        """
+        cdef ChildSlot* slots = <ChildSlot*>PyMem_Malloc(capacity * sizeof(ChildSlot))
+        if slots == NULL:
+            raise MemoryError()
+        memset(slots, 0xFF, capacity * sizeof(ChildSlot))  # every node_idx -1: empty
+        self.slots = slots
+        self.slot_mask = capacity - 1
+        self.slot_used = 0
+        return 0
+
+    cdef void _insert_slot(self, int32_t node_idx, uint32_t slot_hash) noexcept:
+        cdef size_t i = slot_hash & self.slot_mask
+        while self.slots[i].node_idx >= 0:
+            i = (i + 1) & self.slot_mask
+        self.slots[i].node_idx = node_idx
+        self.slots[i].hash = slot_hash
+        self.slot_used += 1
+
+    cdef int _grow_slots(self) except -1:
+        cdef ChildSlot* old = self.slots
+        cdef Py_ssize_t old_capacity = self.slot_mask + 1
+        cdef Py_ssize_t i
+        self._alloc_slots(old_capacity * 2)
+        for i in range(old_capacity):
+            if old[i].node_idx >= 0:
+                self._insert_slot(old[i].node_idx, old[i].hash)
+        PyMem_Free(old)
+        return 0
+
+    cdef Py_ssize_t _find(self, Py_ssize_t parent_idx, str name, Py_hash_t name_hash) except -2:
+        """Index of the child of parent_idx called name, or -1."""
+        cdef list strings = self.string_pool.strings
+        cdef uint32_t slot_hash = _slot_hash(parent_idx, name_hash)
+        cdef size_t i = slot_hash & self.slot_mask
+        cdef int32_t candidate
+        cdef str candidate_name
+        while True:
+            candidate = self.slots[i].node_idx
+            if candidate < 0:
+                return -1
+            if self.slots[i].hash == slot_hash and self.nodes[candidate].parent_idx == parent_idx:
+                candidate_name = <str>strings[self.nodes[candidate].name_id]
+                if candidate_name is name or (
+                    hash(candidate_name) == name_hash and candidate_name == name
+                ):
+                    return candidate
+            i = (i + 1) & self.slot_mask
 
     cdef Py_ssize_t _add_node(self, Py_ssize_t parent_idx, Py_ssize_t name_id) except -1:
         """Internal method to add a node (C-level)."""
         cdef Py_ssize_t new_capacity
         cdef TreeNode* new_nodes
-        cdef Py_ssize_t node_idx
+        cdef Py_ssize_t node_idx = self.node_count
 
-        # Grow array if needed
-        if self.node_count >= self.node_capacity:
+        if node_idx >= INT32_MAX or name_id >= INT32_MAX:
+            raise OverflowError("TreeAllocator is limited to 2**31 - 1 nodes and names")
+
+        if node_idx >= self.node_capacity:
             new_capacity = self.node_capacity * 2
-            new_nodes = <TreeNode*>realloc(
-                self.nodes, new_capacity * sizeof(TreeNode)
-            )
+            new_nodes = <TreeNode*>PyMem_Realloc(self.nodes, new_capacity * sizeof(TreeNode))
             if new_nodes == NULL:
                 raise MemoryError()
             self.nodes = new_nodes
             self.node_capacity = new_capacity
 
-        node_idx = self.node_count
-        self.nodes[node_idx].parent_idx = parent_idx
-        self.nodes[node_idx].name_id = name_id
-        # Calculate depth from parent
+        self.nodes[node_idx].parent_idx = <int32_t>parent_idx
+        self.nodes[node_idx].name_id = <int32_t>name_id
         self.nodes[node_idx].depth = self.nodes[parent_idx].depth + 1
         self.node_count += 1
-        self.node_strs.append(None)
-        self.children.append(None)
+        if self.node_strs is not None:
+            self.node_strs.append(None)
 
-        # Key by the pooled string so the dict does not keep a second copy alive.
-        cdef object siblings = self.children[parent_idx]
-        if siblings is None:
-            siblings = {}
-            self.children[parent_idx] = siblings
-        (<dict>siblings)[self.string_pool.strings[name_id]] = node_idx
-
+        # Keep the table at most 3/4 full so linear probes stay short.
+        if (self.slot_used + 1) * 4 > (self.slot_mask + 1) * 3:
+            self._grow_slots()
+        self._insert_slot(
+            <int32_t>node_idx,
+            _slot_hash(parent_idx, hash(<str>self.string_pool.strings[name_id])),
+        )
         return node_idx
 
     cdef Py_ssize_t _child(self, Py_ssize_t parent_idx, str name) except -1:
         """Index of the child called name, created if missing. Interns only on creation."""
-        cdef object siblings = self.children[parent_idx]
-        cdef PyObject* found
-        if siblings is not None:
-            found = PyDict_GetItem(<dict>siblings, name)
-            if found != NULL:
-                return <Py_ssize_t><object>found
+        cdef Py_ssize_t found = self._find(parent_idx, name, hash(name))
+        if found >= 0:
+            return found
         return self._add_node(parent_idx, self.string_pool.intern(name))
 
     cpdef add_node(self, Py_ssize_t parent_idx, Py_ssize_t name_id):
@@ -190,10 +247,9 @@ cdef class TreeAllocator:
 
     cpdef find_child(self, Py_ssize_t parent_idx, Py_ssize_t name_id):
         """Find a child node by parent and name id; None if there is none."""
-        cdef object siblings = self.children[parent_idx]
-        if siblings is None:
-            return None
-        return (<dict>siblings).get(self.string_pool.strings[name_id])
+        cdef str name = <str>self.string_pool.strings[name_id]
+        cdef Py_ssize_t found = self._find(parent_idx, name, hash(name))
+        return None if found < 0 else found
 
     cpdef get_parent_idx(self, Py_ssize_t node_idx):
         """Get parent index of a node."""
@@ -247,14 +303,12 @@ cdef class PathAllocator:
         self.tree = None
         self._separator = "/"
 
-    def __init__(self, str separator="/"):
+    def __init__(self, str separator="/", bint cache_strings=True):
+        """cache_strings keeps each node's rendered string once built: faster str(),
+        but the strings stay alive as long as the allocator does."""
         self._separator = separator
-
-        # Create string pool
         self.string_pool = StringPool()
-
-        # Create tree allocator
-        self.tree = TreeAllocator(self.string_pool)
+        self.tree = TreeAllocator(self.string_pool, cache_strings)
 
 
     def from_parts(self, *parts, **kwargs):
@@ -351,8 +405,9 @@ cdef class PathAllocator:
 
             current_idx = self.tree._child(current_idx, part_str)
 
-        if canonical and self.tree.node_strs[current_idx] is None:
-            self.tree.node_strs[current_idx] = path_str
+        cdef list strs = self.tree.node_strs
+        if canonical and strs is not None and strs[current_idx] is None:
+            strs[current_idx] = path_str
 
         return current_idx
 
@@ -361,23 +416,35 @@ cdef class PathAllocator:
         return self.tree.get_parts(node_idx)
 
     cpdef str get_str(self, Py_ssize_t node_idx):
-        """Rendered path string for a node, computed once and then cached."""
+        """Rendered path string for a node; cached when the allocator caches strings."""
         if node_idx < 0 or node_idx >= self.tree.node_count:
             raise IndexError("Invalid node index")
 
         cdef list strs = self.tree.node_strs
-        cdef object cached = strs[node_idx]
-        if cached is not None:
-            return <str>cached
+        cdef object cached = None
+        if strs is not None:
+            cached = strs[node_idx]
+            if cached is not None:
+                return <str>cached
+        elif node_idx == self.tree.relative_root:
+            return "."
+        elif node_idx == self.tree.absolute_root:
+            return "/"
 
-        # Walk up to the nearest ancestor with a rendered string; roots always have one.
+        # Walk up to the nearest ancestor with a rendered string: a cached one, or a root.
         cdef list names = []
         cdef Py_ssize_t curr = node_idx
-        cdef object ancestor = cached
-        while ancestor is None:
+        cdef object ancestor = None
+        while True:
+            if strs is not None:
+                ancestor = strs[curr]
+                if ancestor is not None:
+                    break
+            elif self.tree.nodes[curr].parent_idx < 0:
+                ancestor = "/" if curr == self.tree.absolute_root else "."
+                break
             names.append(self.string_pool.get_string(self.tree.nodes[curr].name_id))
             curr = self.tree.nodes[curr].parent_idx
-            ancestor = strs[curr]
         names.reverse()
 
         cdef str tail = self._separator.join(names)
@@ -390,7 +457,8 @@ cdef class PathAllocator:
         else:
             result = prefix + self._separator + tail
 
-        strs[node_idx] = result
+        if strs is not None:
+            strs[node_idx] = result
         return result
 
     cpdef get_parent(self, Py_ssize_t node_idx):

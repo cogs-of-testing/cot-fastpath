@@ -2,6 +2,8 @@
 
 from pathlib import PurePath as StdPurePath
 
+import pytest
+
 from fastpath import ROOT_PARENT
 from fastpath import PathAllocator
 from fastpath import StringPool
@@ -260,3 +262,54 @@ class TestAllocatorIntegration:
 
         # All three should share home/user prefix
         assert allocator.get_parent(parent1) == allocator.get_parent(idx3)
+
+
+class TestChildTable:
+    """The C child table must survive growth and hash collisions."""
+
+    def test_lookups_survive_many_resizes(self) -> None:
+        allocator = PathAllocator()
+        indices = {
+            (d, f): allocator.from_string(f"/d{d}/f{f}") for d in range(50) for f in range(400)
+        }
+        assert allocator.stats()["node_count"] == 2 + 50 + 50 * 400
+        for (d, f), idx in indices.items():
+            assert allocator.from_string(f"/d{d}/f{f}") == idx
+            assert allocator.get_str(idx) == f"/d{d}/f{f}"
+
+    def test_same_name_under_different_parents(self) -> None:
+        allocator = PathAllocator()
+        a = allocator.from_string("/a/same")
+        b = allocator.from_string("/b/same")
+        assert a != b
+        assert allocator.get_parent(a) != allocator.get_parent(b)
+
+    def test_find_child_missing(self) -> None:
+        allocator = PathAllocator()
+        allocator.from_string("/present")
+        pool = allocator.string_pool
+        assert (
+            allocator.tree.find_child(allocator.tree.absolute_root, pool.intern("absent")) is None
+        )
+
+
+class TestUncachedStrings:
+    """cache_strings=False renders on demand and keeps no strings."""
+
+    @pytest.mark.parametrize("raw", ["/a/b/c.txt", "a/b", "/", ".", "a//b/", "./x/./y"])
+    def test_str_matches_cached_allocator(self, raw: str) -> None:
+        cached = PathAllocator()
+        uncached = PathAllocator(cache_strings=False)
+        assert uncached.get_str(uncached.from_string(raw)) == cached.get_str(
+            cached.from_string(raw)
+        )
+
+    @pytest.mark.parametrize(("cache_strings", "held"), [(True, 1), (False, 0)])
+    def test_input_string_kept_only_when_caching(self, cache_strings: bool, held: int) -> None:
+        import sys
+
+        allocator = PathAllocator(cache_strings=cache_strings)
+        raw = "".join(["/kept/", "by-allocator"])  # a fresh object nobody else holds
+        before = sys.getrefcount(raw)
+        allocator.from_string(raw)
+        assert sys.getrefcount(raw) - before == held

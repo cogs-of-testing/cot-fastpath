@@ -5,11 +5,22 @@ This file declares the public interface that path.pyx needs to access.
 Implementation details remain in allocator.pyx.
 """
 
-# TreeNode structure used by TreeAllocator
+from libc.stdint cimport int32_t, uint32_t
+
+
+# TreeNode structure used by TreeAllocator; 32-bit fields keep it at 12 bytes
 cdef struct TreeNode:
-    Py_ssize_t parent_idx
-    Py_ssize_t name_id
-    Py_ssize_t depth  # Depth from root for fast parts retrieval
+    int32_t parent_idx
+    int32_t name_id
+    int32_t depth  # Depth from root for fast parts retrieval
+
+
+# A child-table slot: the node and the 32-bit hash it was placed by. The hash
+# rules out most mismatches without reading the node record, and lets the
+# table grow without re-reading every name.
+cdef struct ChildSlot:
+    int32_t node_idx  # -1: empty
+    uint32_t hash
 
 
 cdef class StringPool:
@@ -27,18 +38,25 @@ cdef class TreeAllocator:
     cdef TreeNode* nodes
     cdef Py_ssize_t node_count
     cdef Py_ssize_t node_capacity
+    # Open-addressing child table keyed by (parent_idx, name), read back from the node
+    cdef ChildSlot* slots
+    cdef Py_ssize_t slot_mask
+    cdef Py_ssize_t slot_used
     cdef public StringPool string_pool
     cdef public Py_ssize_t relative_root
     cdef public Py_ssize_t absolute_root
     cdef public dict drive_roots
-    # node_idx -> {component name: child node_idx}, None until the node has a child
-    cdef list children
-    # node_idx -> rendered path string, None until first requested; roots are pre-filled
+    # node_idx -> rendered path string, None until first requested; roots are pre-filled.
+    # The list itself is None when the allocator does not cache strings.
     cdef list node_strs
 
     # Internal C method
     cdef Py_ssize_t _add_node(self, Py_ssize_t parent_idx, Py_ssize_t name_id) except -1
     cdef Py_ssize_t _child(self, Py_ssize_t parent_idx, str name) except -1
+    cdef Py_ssize_t _find(self, Py_ssize_t parent_idx, str name, Py_hash_t name_hash) except -2
+    cdef int _alloc_slots(self, Py_ssize_t capacity) except -1
+    cdef void _insert_slot(self, int32_t node_idx, uint32_t slot_hash) noexcept
+    cdef int _grow_slots(self) except -1
 
     # Public methods
     cpdef add_node(self, Py_ssize_t parent_idx, Py_ssize_t name_id)
