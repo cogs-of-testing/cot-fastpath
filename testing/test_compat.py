@@ -459,10 +459,7 @@ class TestStringRendering:
             "a//b",
             "./a/./b/",
             "/a/b/",
-            pytest.param(
-                "",
-                marks=pytest.mark.xfail(reason="from_string reads the empty string as absolute"),
-            ),
+            "",
             pytest.param(
                 "//a",
                 marks=pytest.mark.xfail(

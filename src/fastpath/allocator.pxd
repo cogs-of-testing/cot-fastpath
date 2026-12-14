@@ -68,11 +68,27 @@ cdef class TreeAllocator:
     cpdef bint is_root(self, Py_ssize_t node_idx)
 
 
+# What from_string resolved at one separator of the previous input string
+cdef struct PrefixMark:
+    Py_ssize_t sep_pos  # index of the separator in the string
+    int32_t node_idx  # node for everything left of it
+    int32_t canonical  # whether that part was already in rendered form
+
+
 cdef class PathAllocator:
     # Public attributes that path.pyx needs to access
     cdef public StringPool string_pool
     cdef public TreeAllocator tree
     cdef public str _separator
+    # Previous from_string input and its marks, so the next call can start from
+    # the deepest directory both strings share (walk order shares almost all).
+    cdef str _prev
+    cdef PrefixMark* _marks
+    cdef Py_ssize_t _mark_count
+    cdef Py_ssize_t _mark_capacity
+
+    cdef int _mark(self, Py_ssize_t sep_pos, Py_ssize_t node_idx, bint canonical) except -1
+    cdef Py_ssize_t _from_string_split(self, str path_str) except -1
 
     # Public methods
     cpdef from_string(self, str path_str)

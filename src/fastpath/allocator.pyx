@@ -302,6 +302,29 @@ cdef class PathAllocator:
         self.string_pool = None
         self.tree = None
         self._separator = "/"
+        self._prev = None
+        self._marks = NULL
+        self._mark_count = 0
+        self._mark_capacity = 0
+
+    def __dealloc__(self):
+        PyMem_Free(self._marks)
+
+    cdef int _mark(self, Py_ssize_t sep_pos, Py_ssize_t node_idx, bint canonical) except -1:
+        cdef Py_ssize_t capacity
+        cdef PrefixMark* marks
+        if self._mark_count >= self._mark_capacity:
+            capacity = self._mark_capacity * 2 if self._mark_capacity else 32
+            marks = <PrefixMark*>PyMem_Realloc(self._marks, capacity * sizeof(PrefixMark))
+            if marks == NULL:
+                raise MemoryError()
+            self._marks = marks
+            self._mark_capacity = capacity
+        self._marks[self._mark_count].sep_pos = sep_pos
+        self._marks[self._mark_count].node_idx = <int32_t>node_idx
+        self._marks[self._mark_count].canonical = canonical
+        self._mark_count += 1
+        return 0
 
     def __init__(self, str separator="/", bint cache_strings=True):
         """cache_strings keeps each node's rendered string once built: faster str(),
@@ -370,14 +393,68 @@ cdef class PathAllocator:
         return current_idx
 
     cpdef from_string(self, str path_str):
-        """Create path from string - optimized to avoid double splitting."""
-        # Handle special cases
+        """Node index for a path string, creating nodes as needed."""
         if path_str == '.':
             return self.tree.relative_root
         if path_str == '/':
             return self.tree.absolute_root
+        if len(self._separator) != 1:
+            return self._from_string_split(path_str)
 
-        # Split path by separator - typed for performance
+        cdef Py_UCS4 sep = self._separator[0]
+        cdef Py_ssize_t n = len(path_str)
+        cdef Py_ssize_t current_idx = -1
+        cdef Py_ssize_t start = 0
+        cdef bint canonical = True
+        cdef Py_ssize_t i, j, common, limit, k
+        cdef str prev = self._prev
+
+        # Reuse the previous input's resolution up to the deepest shared separator.
+        if prev is not None:
+            limit = min(n, len(prev))
+            common = 0
+            while common < limit and path_str[common] == prev[common]:
+                common += 1
+            k = self._mark_count - 1
+            while k >= 0 and self._marks[k].sep_pos >= common:
+                k -= 1
+            if k >= 0:
+                start = self._marks[k].sep_pos + 1
+                current_idx = self._marks[k].node_idx
+                canonical = self._marks[k].canonical
+                self._mark_count = k + 1
+        if current_idx < 0:
+            self._mark_count = 0
+            if n > 0 and path_str[0] == sep:
+                current_idx = self.tree.absolute_root
+                self._mark(0, current_idx, True)
+                start = 1
+            else:
+                current_idx = self.tree.relative_root
+
+        i = start
+        while True:
+            j = i
+            while j < n and path_str[j] != sep:
+                j += 1
+            if j == i or (j == i + 1 and path_str[i] == '.'):
+                # Empty or '.' components are dropped, so the input is not in rendered form.
+                canonical = False
+            else:
+                current_idx = self.tree._child(current_idx, path_str[i:j])
+            if j >= n:
+                break
+            self._mark(j, current_idx, canonical)
+            i = j + 1
+        self._prev = path_str
+
+        cdef list strs = self.tree.node_strs
+        if canonical and strs is not None and strs[current_idx] is None:
+            strs[current_idx] = path_str
+        return current_idx
+
+    cdef Py_ssize_t _from_string_split(self, str path_str) except -1:
+        """from_string for separators longer than one character."""
         cdef list parts = path_str.split(self._separator)
         cdef bint is_absolute = parts and parts[0] == ''
 

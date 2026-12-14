@@ -312,4 +312,32 @@ class TestUncachedStrings:
         raw = "".join(["/kept/", "by-allocator"])  # a fresh object nobody else holds
         before = sys.getrefcount(raw)
         allocator.from_string(raw)
+        allocator.from_string("/other")  # the allocator remembers only the latest input
         assert sys.getrefcount(raw) - before == held
+
+
+class TestPrefixReuse:
+    """from_string resumes from the previous input; results must not depend on order."""
+
+    SEQUENCES = (
+        ("/a/b/c", "/a/b/d", "/a/x", "/a", "/a/", "/ab", "/a/b/c/"),
+        ("/a//b", "/a//c", "/a/./b", "/a/b", "a/b", "a/b/c", "./a/b", "/"),
+        ("rel/one", "rel/two", "rel", "re", "", "/rel/one", "rel/one/"),
+    )
+
+    @pytest.mark.parametrize("sequence", SEQUENCES)
+    def test_same_nodes_and_strings_as_fresh_allocators(self, sequence: tuple[str, ...]) -> None:
+        shared = PathAllocator()
+        for raw in sequence + sequence[::-1]:
+            fresh = PathAllocator()
+            assert shared.get_str(shared.from_string(raw)) == fresh.get_str(fresh.from_string(raw))
+            assert shared.get_parts(shared.from_string(raw)) == fresh.get_parts(
+                fresh.from_string(raw)
+            )
+
+    @pytest.mark.parametrize("raw", ["/a/b/", "/a//b", "/a/./b"])
+    def test_non_canonical_input_after_canonical_prefix(self, raw: str) -> None:
+        allocator = PathAllocator()
+        allocator.from_string("/a/b/c")
+        idx = allocator.from_string(raw)
+        assert allocator.get_str(idx) == str(StdPurePath(raw))
