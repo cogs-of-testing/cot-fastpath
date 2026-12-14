@@ -5,6 +5,8 @@
 # cython: cdivision=True
 """Cython implementation of path classes for fastpath."""
 
+cimport cython
+
 from fastpath.allocator cimport PathAllocator, get_default_allocator
 
 
@@ -12,6 +14,8 @@ from fastpath.allocator cimport PathAllocator, get_default_allocator
 # PureFastPath implementation
 # ========================================================================
 
+@cython.no_gc
+@cython.freelist(64)
 cdef class PureFastPath:
     """Pure fast path implementation."""
 
