@@ -264,6 +264,20 @@ class TestAllocatorIntegration:
         assert allocator.get_parent(parent1) == allocator.get_parent(idx3)
 
 
+class TestInternTable:
+    """The C intern table must keep ids stable and dense across growth."""
+
+    def test_ids_survive_many_resizes(self) -> None:
+        pool = StringPool()
+        names = [f"name-{i}" for i in range(20_000)]
+        ids = [pool.intern(n) for n in names]
+        assert ids == list(range(20_000))
+        # Equal but distinct string objects find the same id.
+        assert [pool.intern("".join(["name-", str(i)])) for i in range(20_000)] == ids
+        assert len(pool) == 20_000
+        assert all(pool.get_string(i) == n for i, n in zip(ids, names))
+
+
 class TestChildTable:
     """The C child table must survive growth and hash collisions."""
 

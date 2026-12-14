@@ -15,18 +15,25 @@ cdef struct TreeNode:
     int32_t depth  # Depth from root for fast parts retrieval
 
 
-# A child-table slot: the node and the 32-bit hash it was placed by. The hash
-# rules out most mismatches without reading the node record, and lets the
-# table grow without re-reading every name.
-cdef struct ChildSlot:
-    int32_t node_idx  # -1: empty
+# Open-addressing hash table of int32 indices (node or string ids). Each slot
+# keeps the 32-bit hash its entry was placed by: it rules out most mismatches
+# without reading the entry, and lets the table grow without re-hashing entries.
+cdef struct HashSlot:
+    int32_t idx  # -1: empty
     uint32_t hash
+
+
+cdef struct HashTable:
+    HashSlot* slots
+    Py_ssize_t mask  # capacity - 1; capacity is a power of two
+    Py_ssize_t used
 
 
 cdef class StringPool:
     # Public attributes that path.pyx needs to access
     cdef public list strings
-    cdef public dict string_map
+    # string -> index in strings, keyed by the string read back from strings
+    cdef HashTable table
 
     # Public methods
     cpdef Py_ssize_t intern(self, str s)
@@ -38,10 +45,8 @@ cdef class TreeAllocator:
     cdef TreeNode* nodes
     cdef Py_ssize_t node_count
     cdef Py_ssize_t node_capacity
-    # Open-addressing child table keyed by (parent_idx, name), read back from the node
-    cdef ChildSlot* slots
-    cdef Py_ssize_t slot_mask
-    cdef Py_ssize_t slot_used
+    # (parent_idx, name) -> child node, keyed by what is read back from the node
+    cdef HashTable children
     cdef public StringPool string_pool
     cdef public Py_ssize_t relative_root
     cdef public Py_ssize_t absolute_root
@@ -54,9 +59,6 @@ cdef class TreeAllocator:
     cdef Py_ssize_t _add_node(self, Py_ssize_t parent_idx, Py_ssize_t name_id) except -1
     cdef Py_ssize_t _child(self, Py_ssize_t parent_idx, str name) except -1
     cdef Py_ssize_t _find(self, Py_ssize_t parent_idx, str name, Py_hash_t name_hash) except -2
-    cdef int _alloc_slots(self, Py_ssize_t capacity) except -1
-    cdef void _insert_slot(self, int32_t node_idx, uint32_t slot_hash) noexcept
-    cdef int _grow_slots(self) except -1
 
     # Public methods
     cpdef add_node(self, Py_ssize_t parent_idx, Py_ssize_t name_id)

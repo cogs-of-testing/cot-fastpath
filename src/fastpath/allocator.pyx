@@ -14,25 +14,90 @@ from cpython.mem cimport PyMem_Free, PyMem_Malloc, PyMem_Realloc
 # StringPool implementation
 # ========================================================================
 
+cdef uint64_t _GOLDEN = 0x9E3779B97F4A7C15
+cdef uint64_t _MIX = 0xFF51AFD7ED558CCD
+cdef Py_ssize_t _INITIAL_SLOTS = 256
+
+
+cdef inline uint32_t _slot_hash(Py_ssize_t parent_idx, Py_hash_t name_hash) noexcept:
+    cdef uint64_t x = (<uint64_t>name_hash) ^ ((<uint64_t>parent_idx) * _GOLDEN)
+    x ^= x >> 33
+    x *= _MIX
+    x ^= x >> 33
+    return <uint32_t>x
+
+
+cdef int _table_init(HashTable* table, Py_ssize_t capacity) except -1:
+    """Point table at a new empty slot array; on failure table is left unchanged."""
+    cdef HashSlot* slots = <HashSlot*>PyMem_Malloc(capacity * sizeof(HashSlot))
+    if slots == NULL:
+        raise MemoryError()
+    memset(slots, 0xFF, capacity * sizeof(HashSlot))  # every idx -1: empty
+    table.slots = slots
+    table.mask = capacity - 1
+    table.used = 0
+    return 0
+
+
+cdef inline void _table_put(HashTable* table, int32_t idx, uint32_t slot_hash) noexcept:
+    cdef size_t i = slot_hash & table.mask
+    while table.slots[i].idx >= 0:
+        i = (i + 1) & table.mask
+    table.slots[i].idx = idx
+    table.slots[i].hash = slot_hash
+    table.used += 1
+
+
+cdef int _table_make_room(HashTable* table) except -1:
+    """Grow table if one more entry would make it more than 3/4 full."""
+    if (table.used + 1) * 4 <= (table.mask + 1) * 3:
+        return 0
+    cdef HashSlot* old = table.slots
+    cdef Py_ssize_t old_capacity = table.mask + 1
+    cdef Py_ssize_t i
+    _table_init(table, old_capacity * 2)
+    for i in range(old_capacity):
+        if old[i].idx >= 0:
+            _table_put(table, old[i].idx, old[i].hash)
+    PyMem_Free(old)
+    return 0
+
+
 cdef class StringPool:
     """String interning pool."""
     # Attributes declared in allocator.pxd
 
     def __cinit__(self):
         self.strings = []
-        self.string_map = {}
+        self.table.slots = NULL
+        _table_init(&self.table, _INITIAL_SLOTS)
+
+    def __dealloc__(self):
+        PyMem_Free(self.table.slots)
 
     cpdef Py_ssize_t intern(self, str s):
         """Intern a string and return its ID."""
-        # Try to get existing ID - typed as dict allows PyDict_GetItem optimization
-        cdef object existing = self.string_map.get(s)
-        if existing is not None:
-            return <Py_ssize_t>existing
+        cdef list strings = self.strings
+        cdef uint32_t slot_hash = _slot_hash(0, hash(s))
+        cdef size_t i = slot_hash & self.table.mask
+        cdef int32_t candidate
+        cdef str candidate_str
+        while True:
+            candidate = self.table.slots[i].idx
+            if candidate < 0:
+                break
+            if self.table.slots[i].hash == slot_hash:
+                candidate_str = <str>strings[candidate]
+                if candidate_str is s or candidate_str == s:
+                    return candidate
+            i = (i + 1) & self.table.mask
 
-        # Add new string - cache length to avoid repeated calls
-        cdef Py_ssize_t string_id = len(self.strings)
-        self.strings.append(s)
-        self.string_map[s] = string_id
+        cdef Py_ssize_t string_id = len(strings)
+        if string_id >= INT32_MAX:
+            raise OverflowError("StringPool is limited to 2**31 - 1 strings")
+        _table_make_room(&self.table)
+        strings.append(s)
+        _table_put(&self.table, <int32_t>string_id, slot_hash)
         return string_id
 
     cpdef str get_string(self, Py_ssize_t string_id):
@@ -48,18 +113,7 @@ cdef class StringPool:
 # ========================================================================
 # TreeNode structure declared in allocator.pxd
 
-cdef uint64_t _GOLDEN = 0x9E3779B97F4A7C15
-cdef uint64_t _MIX = 0xFF51AFD7ED558CCD
 cdef Py_ssize_t _INITIAL_NODES = 128
-cdef Py_ssize_t _INITIAL_SLOTS = 256
-
-
-cdef inline uint32_t _slot_hash(Py_ssize_t parent_idx, Py_hash_t name_hash) noexcept:
-    cdef uint64_t x = (<uint64_t>name_hash) ^ ((<uint64_t>parent_idx) * _GOLDEN)
-    x ^= x >> 33
-    x *= _MIX
-    x ^= x >> 33
-    return <uint32_t>x
 
 
 cdef class TreeAllocator:
@@ -70,9 +124,9 @@ cdef class TreeAllocator:
         self.nodes = NULL
         self.node_count = 0
         self.node_capacity = 0
-        self.slots = NULL
-        self.slot_mask = 0
-        self.slot_used = 0
+        self.children.slots = NULL
+        self.children.mask = 0
+        self.children.used = 0
         self.string_pool = None
         self.relative_root = -1
         self.absolute_root = -1
@@ -86,7 +140,7 @@ cdef class TreeAllocator:
         self.nodes = <TreeNode*>PyMem_Malloc(self.node_capacity * sizeof(TreeNode))
         if self.nodes == NULL:
             raise MemoryError()
-        self._alloc_slots(_INITIAL_SLOTS)
+        _table_init(&self.children, _INITIAL_SLOTS)
 
         # Relative root with empty string
         self.nodes[0].parent_idx = -1
@@ -106,59 +160,29 @@ cdef class TreeAllocator:
 
     def __dealloc__(self):
         PyMem_Free(self.nodes)
-        PyMem_Free(self.slots)
-
-    cdef int _alloc_slots(self, Py_ssize_t capacity) except -1:
-        """Point self.slots at a new empty table of capacity slots (a power of two).
-
-        The previous table is left to the caller, so a failed allocation changes nothing.
-        """
-        cdef ChildSlot* slots = <ChildSlot*>PyMem_Malloc(capacity * sizeof(ChildSlot))
-        if slots == NULL:
-            raise MemoryError()
-        memset(slots, 0xFF, capacity * sizeof(ChildSlot))  # every node_idx -1: empty
-        self.slots = slots
-        self.slot_mask = capacity - 1
-        self.slot_used = 0
-        return 0
-
-    cdef void _insert_slot(self, int32_t node_idx, uint32_t slot_hash) noexcept:
-        cdef size_t i = slot_hash & self.slot_mask
-        while self.slots[i].node_idx >= 0:
-            i = (i + 1) & self.slot_mask
-        self.slots[i].node_idx = node_idx
-        self.slots[i].hash = slot_hash
-        self.slot_used += 1
-
-    cdef int _grow_slots(self) except -1:
-        cdef ChildSlot* old = self.slots
-        cdef Py_ssize_t old_capacity = self.slot_mask + 1
-        cdef Py_ssize_t i
-        self._alloc_slots(old_capacity * 2)
-        for i in range(old_capacity):
-            if old[i].node_idx >= 0:
-                self._insert_slot(old[i].node_idx, old[i].hash)
-        PyMem_Free(old)
-        return 0
+        PyMem_Free(self.children.slots)
 
     cdef Py_ssize_t _find(self, Py_ssize_t parent_idx, str name, Py_hash_t name_hash) except -2:
         """Index of the child of parent_idx called name, or -1."""
         cdef list strings = self.string_pool.strings
         cdef uint32_t slot_hash = _slot_hash(parent_idx, name_hash)
-        cdef size_t i = slot_hash & self.slot_mask
+        cdef size_t i = slot_hash & self.children.mask
         cdef int32_t candidate
         cdef str candidate_name
         while True:
-            candidate = self.slots[i].node_idx
+            candidate = self.children.slots[i].idx
             if candidate < 0:
                 return -1
-            if self.slots[i].hash == slot_hash and self.nodes[candidate].parent_idx == parent_idx:
+            if (
+                self.children.slots[i].hash == slot_hash
+                and self.nodes[candidate].parent_idx == parent_idx
+            ):
                 candidate_name = <str>strings[self.nodes[candidate].name_id]
                 if candidate_name is name or (
                     hash(candidate_name) == name_hash and candidate_name == name
                 ):
                     return candidate
-            i = (i + 1) & self.slot_mask
+            i = (i + 1) & self.children.mask
 
     cdef Py_ssize_t _add_node(self, Py_ssize_t parent_idx, Py_ssize_t name_id) except -1:
         """Internal method to add a node (C-level)."""
@@ -168,6 +192,8 @@ cdef class TreeAllocator:
 
         if node_idx >= INT32_MAX or name_id >= INT32_MAX:
             raise OverflowError("TreeAllocator is limited to 2**31 - 1 nodes and names")
+        # Before the node exists, so a failed allocation leaves the tree consistent.
+        _table_make_room(&self.children)
 
         if node_idx >= self.node_capacity:
             new_capacity = self.node_capacity * 2
@@ -184,10 +210,8 @@ cdef class TreeAllocator:
         if self.node_strs is not None:
             self.node_strs.append(None)
 
-        # Keep the table at most 3/4 full so linear probes stay short.
-        if (self.slot_used + 1) * 4 > (self.slot_mask + 1) * 3:
-            self._grow_slots()
-        self._insert_slot(
+        _table_put(
+            &self.children,
             <int32_t>node_idx,
             _slot_hash(parent_idx, hash(<str>self.string_pool.strings[name_id])),
         )
