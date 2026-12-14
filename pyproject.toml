@@ -2,10 +2,20 @@
 requires = [
     "setuptools>=65.0",
     "setuptools-scm[toml]>=8.0",
-    "mypy>=1.0",
+    "Cython>=3.0",
     "wheel",
 ]
 build-backend = "setuptools.build_meta"
+
+[tool.uv]
+cache-keys = [
+    { file = "pyproject.toml" },
+    { file = "setup.py" },
+    { file = "setup.cfg" },
+    { file = "src/fastpath/*.pyx" },
+    { file = "src/fastpath/*.pxd" },
+    { git = { commit = true } }
+]
 
 [project]
 name = "cot-fastpath"
@@ -30,18 +40,19 @@ classifiers = [
 ]
 dependencies = []
 
-[project.optional-dependencies]
-dev = [
-    "pre-commit",
-    "tox",
-    "mypy>=1.0",
-    "ruff",
-]
+[dependency-groups]
 testing = [
     "pytest>=8.0",
     "pytest-benchmark",
     "pytest-cov",
     "hypothesis",
+]
+dev = [
+    "pre-commit",
+    "tox",
+    "mypy>=1.0",
+    "ruff",
+    {include-group = "testing"},
 ]
 
 [project.urls]
@@ -52,7 +63,7 @@ Issues = "https://github.com/RonnyPfannschmidt/cot-fastpath/issues"
 [tool.setuptools]
 packages = ["fastpath"]
 package-dir = {""="src"}
-package-data = {"fastpath" = ["py.typed"]}
+package-data = {"fastpath" = ["py.typed", "*.pyi", "*.pyx", "*.pxd"]}
 
 [tool.setuptools_scm]
 write_to = "src/fastpath/_version.py"

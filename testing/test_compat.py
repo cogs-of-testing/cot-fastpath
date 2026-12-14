@@ -1,13 +1,10 @@
 """Compatibility tests comparing FastPath with pathlib.Path."""
 
+from collections.abc import Generator
 import os
-import tempfile
 from pathlib import Path as StdPath
 from pathlib import PurePath as StdPurePath
-from typing import Any
-from typing import Callable
-from typing import Generator
-from typing import Tuple
+import tempfile
 
 import pytest
 
@@ -23,7 +20,7 @@ def temp_dir() -> Generator[str, None, None]:
 
 
 @pytest.fixture
-def path_pairs(temp_dir: str) -> list[Tuple[StdPath, FastPath]]:
+def path_pairs(temp_dir: str) -> list[tuple[StdPath, FastPath]]:
     """Generate pairs of standard and fast paths for testing."""
     return [
         (StdPath("."), FastPath(".")),
@@ -38,7 +35,7 @@ def path_pairs(temp_dir: str) -> list[Tuple[StdPath, FastPath]]:
 
 
 @pytest.fixture
-def pure_path_pairs() -> list[Tuple[StdPurePath, PureFastPath]]:
+def pure_path_pairs() -> list[tuple[StdPurePath, PureFastPath]]:
     """Generate pairs of pure paths for testing."""
     return [
         (StdPurePath("."), PureFastPath(".")),
@@ -54,22 +51,22 @@ def pure_path_pairs() -> list[Tuple[StdPurePath, PureFastPath]]:
 class TestPurePathCompatibility:
     """Test pure path operations match pathlib behavior."""
 
-    def test_parts(self, pure_path_pairs: list[Tuple[StdPurePath, PureFastPath]]) -> None:
+    def test_parts(self, pure_path_pairs: list[tuple[StdPurePath, PureFastPath]]) -> None:
         """Test that parts match between implementations."""
         for std_path, fast_path in pure_path_pairs:
             assert fast_path.parts == std_path.parts, f"Parts mismatch for {std_path}"
 
-    def test_parent(self, pure_path_pairs: list[Tuple[StdPurePath, PureFastPath]]) -> None:
+    def test_parent(self, pure_path_pairs: list[tuple[StdPurePath, PureFastPath]]) -> None:
         """Test that parent property matches."""
         for std_path, fast_path in pure_path_pairs:
             assert str(fast_path.parent) == str(std_path.parent), f"Parent mismatch for {std_path}"
 
-    def test_name(self, pure_path_pairs: list[Tuple[StdPurePath, PureFastPath]]) -> None:
+    def test_name(self, pure_path_pairs: list[tuple[StdPurePath, PureFastPath]]) -> None:
         """Test that name property matches."""
         for std_path, fast_path in pure_path_pairs:
             assert fast_path.name == std_path.name, f"Name mismatch for {std_path}"
 
-    def test_suffix(self, pure_path_pairs: list[Tuple[StdPurePath, PureFastPath]]) -> None:
+    def test_suffix(self, pure_path_pairs: list[tuple[StdPurePath, PureFastPath]]) -> None:
         """Test that suffix property matches."""
         test_paths = [
             ("file.txt", ".txt"),
@@ -83,7 +80,7 @@ class TestPurePathCompatibility:
             fast_path = PureFastPath(path_str)
             assert fast_path.suffix == std_path.suffix == expected_suffix
 
-    def test_stem(self, pure_path_pairs: list[Tuple[StdPurePath, PureFastPath]]) -> None:
+    def test_stem(self, pure_path_pairs: list[tuple[StdPurePath, PureFastPath]]) -> None:
         """Test that stem property matches."""
         test_paths = [
             ("file.txt", "file"),
@@ -102,7 +99,7 @@ class TestPurePathCompatibility:
             (("/home", "user"), "/home/user"),
             (("relative", "path", "here"), "relative/path/here"),
             (("/", "absolute"), "/absolute"),
-            ((".", "current"), "./current" if os.name != 'nt' else ".\\current"),
+            ((".", "current"), "./current" if os.name != "nt" else ".\\current"),
         ]
 
         for parts, _ in test_cases:
@@ -121,7 +118,9 @@ class TestPurePathCompatibility:
 
         assert str(fast_path) == str(std_path)
 
-    def test_str_representation(self, pure_path_pairs: list[Tuple[StdPurePath, PureFastPath]]) -> None:
+    def test_str_representation(
+        self, pure_path_pairs: list[tuple[StdPurePath, PureFastPath]]
+    ) -> None:
         """Test string representation matches."""
         for std_path, fast_path in pure_path_pairs:
             assert str(fast_path) == str(std_path)
@@ -172,6 +171,7 @@ class TestPurePathCompatibility:
             fast_relative = fast_full.relative_to(fast_base)
 
             assert str(fast_relative) == str(std_relative)
+            assert str(fast_relative) == expected_relative
 
     def test_is_relative_to(self) -> None:
         """Test is_relative_to method."""
@@ -238,13 +238,13 @@ class TestFastPathCompatibility:
         std_path = StdPath(test_file)
         fast_path = FastPath(test_file)
 
-        assert fast_path.exists() == std_path.exists() == True
+        assert fast_path.exists() == std_path.exists() is True
 
         # Test non-existent file
         std_path2 = StdPath(os.path.join(temp_dir, "nonexistent.txt"))
         fast_path2 = FastPath(os.path.join(temp_dir, "nonexistent.txt"))
 
-        assert fast_path2.exists() == std_path2.exists() == False
+        assert fast_path2.exists() == std_path2.exists() is False
 
     def test_is_file_is_dir(self, temp_dir: str) -> None:
         """Test is_file and is_dir methods."""
@@ -259,14 +259,14 @@ class TestFastPathCompatibility:
         # Test file
         file_std = StdPath(test_file)
         file_fast = FastPath(test_file)
-        assert file_fast.is_file() == file_std.is_file() == True
-        assert file_fast.is_dir() == file_std.is_dir() == False
+        assert file_fast.is_file() == file_std.is_file() is True
+        assert file_fast.is_dir() == file_std.is_dir() is False
 
         # Test directory
         dir_std = StdPath(test_dir)
         dir_fast = FastPath(test_dir)
-        assert dir_fast.is_file() == dir_std.is_file() == False
-        assert dir_fast.is_dir() == dir_std.is_dir() == True
+        assert dir_fast.is_file() == dir_std.is_file() is False
+        assert dir_fast.is_dir() == dir_std.is_dir() is True
 
     def test_mkdir(self, temp_dir: str) -> None:
         """Test mkdir method."""
@@ -336,8 +336,8 @@ class TestFastPathCompatibility:
         std_path = StdPath(temp_dir)
         fast_path = FastPath(temp_dir)
 
-        std_contents = set(p.name for p in std_path.iterdir())
-        fast_contents = set(p.name for p in fast_path.iterdir())
+        std_contents = {p.name for p in std_path.iterdir()}
+        fast_contents = {p.name for p in fast_path.iterdir()}
 
         assert fast_contents == std_contents
         assert len(fast_contents) == len(files) + len(dirs)
@@ -402,7 +402,7 @@ class TestPathSharing:
         # Should have significantly fewer strings than total path components
         # (4 * 100 = 400 components, but many are duplicates)
         # We intern: home, user, dir0-9, file0-99.txt, plus "/" for absolute root
-        assert stats["strings_interned"] < 200  # Much less than 400
+        assert stats["string_count"] < 200  # Much less than 400
 
 
 class TestEdgeCases:
@@ -423,10 +423,11 @@ class TestEdgeCases:
 
     def test_path_with_dots(self) -> None:
         """Test paths with . and .. components."""
-        # Note: Our implementation doesn't normalize these automatically
-        # This matches pathlib.PurePath behavior
+        # Note: Pathlib filters out "." but keeps ".."
+        # Verify our behavior matches pathlib
+        std_path = StdPurePath("/home/./user/../documents")
         fast_path = PureFastPath("/home/./user/../documents")
-        assert "." in fast_path.parts
+        assert fast_path.parts == std_path.parts
         assert ".." in fast_path.parts
 
     def test_path_from_path(self) -> None:
@@ -443,3 +444,138 @@ class TestEdgeCases:
         fast_path = FastPath(std_path)
 
         assert str(fast_path) == str(std_path)
+
+
+class TestStringRendering:
+    """str() and os.fspath() come from the per-node string cache."""
+
+    @pytest.mark.parametrize(
+        "raw",
+        [
+            "/a/b/c.txt",
+            "a/b",
+            "/",
+            ".",
+            "a//b",
+            "./a/./b/",
+            "/a/b/",
+            "",
+            pytest.param(
+                "//a",
+                marks=pytest.mark.xfail(
+                    reason="POSIX keeps a leading double slash; fastpath drops it"
+                ),
+            ),
+        ],
+    )
+    def test_str_matches_pathlib(self, raw: str) -> None:
+        assert str(PureFastPath(raw)) == str(StdPurePath(raw))
+
+    def test_fspath_matches_str(self) -> None:
+        path = FastPath("/usr/lib/python3/site.py")
+        assert os.fspath(path) == str(path) == "/usr/lib/python3/site.py"
+
+    def test_fspath_accepted_by_os(self, temp_dir: str) -> None:
+        path = FastPath(temp_dir) / "file.txt"
+        with open(path, "w") as f:
+            f.write("data")
+        assert os.path.exists(path)
+
+    def test_non_canonical_input_is_not_cached_verbatim(self) -> None:
+        assert str(PureFastPath("x/./y//z/")) == "x/y/z"
+        assert str(PureFastPath("x/y/z")) == "x/y/z"
+
+    def test_derived_paths_render_from_ancestor(self) -> None:
+        base = PureFastPath("/root/dir")
+        child = base / "sub" / "leaf.py"
+        assert str(child) == "/root/dir/sub/leaf.py"
+        assert str(child.parent) == "/root/dir/sub"
+        assert str(PureFastPath("rel") / "x") == "rel/x"
+
+
+RELATIVE_CASES = [
+    ("/a/b/c", "/a"),
+    ("/a/b/c", "/a/b/c"),
+    ("/a/b/c", "/"),
+    ("/a/b/c", "/a/b/c/d"),
+    ("/a/b/c", "/x"),
+    ("/a/bc", "/a/b"),
+    ("a/b/c", "a"),
+    ("a/b", "."),
+    ("a/b", "/a"),
+    ("/a/b", "a"),
+    (".", "."),
+]
+
+
+class TestRelativeTo:
+    """relative_to and is_relative_to walk node indices; results must match pathlib."""
+
+    @pytest.mark.parametrize(("path", "base"), RELATIVE_CASES)
+    def test_relative_to_matches_pathlib(self, path: str, base: str) -> None:
+        try:
+            expected = str(StdPurePath(path).relative_to(base))
+        except ValueError:
+            with pytest.raises(ValueError):
+                PureFastPath(path).relative_to(base)
+        else:
+            assert str(PureFastPath(path).relative_to(base)) == expected
+            assert str(PureFastPath(path).relative_to(PureFastPath(base))) == expected
+
+    @pytest.mark.parametrize(("path", "base"), RELATIVE_CASES)
+    def test_is_relative_to_matches_pathlib(self, path: str, base: str) -> None:
+        expected = StdPurePath(path).is_relative_to(base)
+        assert PureFastPath(path).is_relative_to(base) is expected
+        assert PureFastPath(path).is_relative_to(PureFastPath(base)) is expected
+        assert PureFastPath(path).is_relative_to(StdPurePath(base)) is expected
+
+    def test_base_from_another_allocator(self) -> None:
+        from fastpath import PathAllocator
+
+        other = PureFastPath("/a", allocator=PathAllocator())
+        assert str(PureFastPath("/a/b/c").relative_to(other)) == "b/c"
+
+    def test_result_keeps_type(self) -> None:
+        assert type(FastPath("/a/b").relative_to("/a")) is FastPath
+
+
+class TestParents:
+    @pytest.mark.parametrize("raw", ["/a/b/c", "a/b/c", "/", ".", "a", "/a"])
+    def test_matches_pathlib(self, raw: str) -> None:
+        assert [str(p) for p in PureFastPath(raw).parents] == [
+            str(p) for p in StdPurePath(raw).parents
+        ]
+
+    def test_membership_and_type(self) -> None:
+        path = FastPath("/a/b/c")
+        assert FastPath("/a") in path.parents
+        assert FastPath("/x") not in path.parents
+        assert all(type(p) is FastPath for p in path.parents)
+
+
+class TestFilesystemAdditions:
+    def test_open_read_write(self, temp_dir: str) -> None:
+        path = FastPath(temp_dir) / "f.txt"
+        with path.open("w", encoding="utf-8") as f:
+            f.write("data")
+        with path.open(encoding="utf-8") as f:
+            assert f.read() == "data"
+        with path.open("rb") as f:
+            assert f.read() == b"data"
+
+    def test_lstat_chmod_symlink_samefile(self, temp_dir: str) -> None:
+        target = FastPath(temp_dir) / "target"
+        target.write_text("x")
+        link = FastPath(temp_dir) / "link"
+        link.symlink_to(target)
+        assert link.is_symlink()
+        assert link.samefile(target)
+        assert link.samefile(str(target))
+        assert link.lstat().st_ino != target.lstat().st_ino
+        target.chmod(0o600)
+        assert target.stat().st_mode & 0o777 == 0o600
+
+    def test_cwd(self) -> None:
+        cwd = FastPath.cwd()
+        assert type(cwd) is FastPath
+        assert str(cwd) == os.getcwd()

@@ -1,11 +1,13 @@
 """Tests for the allocator module."""
 
+from pathlib import PurePath as StdPurePath
+
 import pytest
 
+from fastpath import ROOT_PARENT
 from fastpath import PathAllocator
 from fastpath import StringPool
 from fastpath import TreeAllocator
-from fastpath import ROOT_PARENT
 
 
 class TestStringPool:
@@ -100,7 +102,7 @@ class TestTreeAllocator:
         docs_idx = tree.add_node(user_idx, docs_id)
 
         parts = tree.get_parts(docs_idx)
-        assert parts == ["home", "user", "documents"]
+        assert parts == ("home", "user", "documents")
 
     def test_find_child(self) -> None:
         """Test finding child nodes."""
@@ -141,26 +143,29 @@ class TestPathAllocator:
         assert allocator.get_parts(idx) == ("home", "user", "documents")
 
     def test_from_parts_with_separator(self) -> None:
-        """Test creating path with separators in parts."""
+        """Test creating path with separators in parts - verify pathlib parity."""
         allocator = PathAllocator()
         idx = allocator.from_parts("home/user", "documents")
-        assert allocator.get_parts(idx) == ("home", "user", "documents")
+
+        # Verify our behavior matches pathlib
+        std_path = StdPurePath("home/user", "documents")
+        assert allocator.get_parts(idx) == std_path.parts
 
     def test_from_string(self) -> None:
         """Test creating path from string."""
         allocator = PathAllocator()
 
         idx1 = allocator.from_string("/home/user/documents")
-        assert allocator.get_parts(idx1) == ("home", "user", "documents")
-        assert allocator.is_absolute(idx1) == True
+        assert allocator.get_parts(idx1) == ("/", "home", "user", "documents")
+        assert allocator.is_absolute(idx1) is True
 
         idx2 = allocator.from_string("relative/path")
         assert allocator.get_parts(idx2) == ("relative", "path")
-        assert allocator.is_absolute(idx2) == False
+        assert allocator.is_absolute(idx2) is False
 
         idx3 = allocator.from_string("/")
         assert idx3 == allocator.tree.absolute_root
-        assert allocator.is_absolute(idx3) == True
+        assert allocator.is_absolute(idx3) is True
 
     def test_caching(self) -> None:
         """Test that identical paths share the same index."""
@@ -168,10 +173,8 @@ class TestPathAllocator:
 
         idx1 = allocator.from_parts("home", "user")
         idx2 = allocator.from_parts("home", "user")
+        # Paths with same structure should have same index
         assert idx1 == idx2
-
-        # Verify cache is working
-        assert len(allocator._cache) > 0
 
     def test_get_parent(self) -> None:
         """Test getting parent index."""
@@ -183,9 +186,9 @@ class TestPathAllocator:
         assert parent_idx is not None
         assert allocator.get_parts(parent_idx) == ("home", "user")
 
-        # Test root has no parent
+        # Test root is its own parent (pathlib behavior)
         root_parent = allocator.get_parent(allocator.tree.relative_root)
-        assert root_parent is None
+        assert root_parent == allocator.tree.relative_root
 
     def test_get_name(self) -> None:
         """Test getting name of path."""
@@ -217,12 +220,10 @@ class TestPathAllocator:
         allocator.from_parts("home", "user", "documents")
 
         stats = allocator.stats()
-        assert "strings_interned" in stats
-        assert "nodes_allocated" in stats
-        assert "cache_entries" in stats
-        assert stats["strings_interned"] > 0
-        assert stats["nodes_allocated"] > 0
-        assert stats["cache_entries"] > 0
+        assert "string_count" in stats
+        assert "node_count" in stats
+        assert stats["string_count"] > 0
+        assert stats["node_count"] > 0
 
 
 class TestAllocatorIntegration:
@@ -242,7 +243,7 @@ class TestAllocatorIntegration:
         # Verify deduplication worked
         stats = allocator.stats()
         # Should have much fewer strings than total path components
-        assert stats["strings_interned"] < 200  # ~23 unique strings
+        assert stats["string_count"] < 200  # ~23 unique strings
 
     def test_path_sharing(self) -> None:
         """Test that shared path prefixes share nodes."""
@@ -261,3 +262,96 @@ class TestAllocatorIntegration:
 
         # All three should share home/user prefix
         assert allocator.get_parent(parent1) == allocator.get_parent(idx3)
+
+
+class TestInternTable:
+    """The C intern table must keep ids stable and dense across growth."""
+
+    def test_ids_survive_many_resizes(self) -> None:
+        pool = StringPool()
+        names = [f"name-{i}" for i in range(20_000)]
+        ids = [pool.intern(n) for n in names]
+        assert ids == list(range(20_000))
+        # Equal but distinct string objects find the same id.
+        assert [pool.intern("".join(["name-", str(i)])) for i in range(20_000)] == ids
+        assert len(pool) == 20_000
+        assert all(pool.get_string(i) == n for i, n in zip(ids, names))
+
+
+class TestChildTable:
+    """The C child table must survive growth and hash collisions."""
+
+    def test_lookups_survive_many_resizes(self) -> None:
+        allocator = PathAllocator()
+        indices = {
+            (d, f): allocator.from_string(f"/d{d}/f{f}") for d in range(50) for f in range(400)
+        }
+        assert allocator.stats()["node_count"] == 2 + 50 + 50 * 400
+        for (d, f), idx in indices.items():
+            assert allocator.from_string(f"/d{d}/f{f}") == idx
+            assert allocator.get_str(idx) == f"/d{d}/f{f}"
+
+    def test_same_name_under_different_parents(self) -> None:
+        allocator = PathAllocator()
+        a = allocator.from_string("/a/same")
+        b = allocator.from_string("/b/same")
+        assert a != b
+        assert allocator.get_parent(a) != allocator.get_parent(b)
+
+    def test_find_child_missing(self) -> None:
+        allocator = PathAllocator()
+        allocator.from_string("/present")
+        pool = allocator.string_pool
+        assert (
+            allocator.tree.find_child(allocator.tree.absolute_root, pool.intern("absent")) is None
+        )
+
+
+class TestUncachedStrings:
+    """cache_strings=False renders on demand and keeps no strings."""
+
+    @pytest.mark.parametrize("raw", ["/a/b/c.txt", "a/b", "/", ".", "a//b/", "./x/./y"])
+    def test_str_matches_cached_allocator(self, raw: str) -> None:
+        cached = PathAllocator()
+        uncached = PathAllocator(cache_strings=False)
+        assert uncached.get_str(uncached.from_string(raw)) == cached.get_str(
+            cached.from_string(raw)
+        )
+
+    @pytest.mark.parametrize(("cache_strings", "held"), [(True, 1), (False, 0)])
+    def test_input_string_kept_only_when_caching(self, cache_strings: bool, held: int) -> None:
+        import sys
+
+        allocator = PathAllocator(cache_strings=cache_strings)
+        raw = "".join(["/kept/", "by-allocator"])  # a fresh object nobody else holds
+        before = sys.getrefcount(raw)
+        allocator.from_string(raw)
+        allocator.from_string("/other")  # the allocator remembers only the latest input
+        assert sys.getrefcount(raw) - before == held
+
+
+class TestPrefixReuse:
+    """from_string resumes from the previous input; results must not depend on order."""
+
+    SEQUENCES = (
+        ("/a/b/c", "/a/b/d", "/a/x", "/a", "/a/", "/ab", "/a/b/c/"),
+        ("/a//b", "/a//c", "/a/./b", "/a/b", "a/b", "a/b/c", "./a/b", "/"),
+        ("rel/one", "rel/two", "rel", "re", "", "/rel/one", "rel/one/"),
+    )
+
+    @pytest.mark.parametrize("sequence", SEQUENCES)
+    def test_same_nodes_and_strings_as_fresh_allocators(self, sequence: tuple[str, ...]) -> None:
+        shared = PathAllocator()
+        for raw in sequence + sequence[::-1]:
+            fresh = PathAllocator()
+            assert shared.get_str(shared.from_string(raw)) == fresh.get_str(fresh.from_string(raw))
+            assert shared.get_parts(shared.from_string(raw)) == fresh.get_parts(
+                fresh.from_string(raw)
+            )
+
+    @pytest.mark.parametrize("raw", ["/a/b/", "/a//b", "/a/./b"])
+    def test_non_canonical_input_after_canonical_prefix(self, raw: str) -> None:
+        allocator = PathAllocator()
+        allocator.from_string("/a/b/c")
+        idx = allocator.from_string(raw)
+        assert allocator.get_str(idx) == str(StdPurePath(raw))

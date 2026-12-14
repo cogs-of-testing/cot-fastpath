@@ -34,7 +34,9 @@ def main():
     for project in range(10):
         for module in range(5):
             for file_num in range(20):
-                path = FastPath(f"/projects/project_{project}/src/module_{module}/file_{file_num}.py")
+                path = FastPath(
+                    f"/projects/project_{project}/src/module_{module}/file_{file_num}.py"
+                )
                 paths.append(path)
 
     # Check allocator statistics
@@ -42,13 +44,12 @@ def main():
     stats = allocator.stats()
 
     print(f"Created {len(paths)} paths")
-    print(f"Unique strings interned: {stats['strings_interned']}")
-    print(f"Tree nodes allocated: {stats['nodes_allocated']}")
-    print(f"Cache entries: {stats['cache_entries']}")
+    print(f"Unique strings interned: {stats['string_count']}")
+    print(f"Tree nodes allocated: {stats['node_count']}")
 
     # Calculate memory savings
     total_components = len(paths) * 5  # Each path has ~5 components
-    savings_ratio = total_components / stats['strings_interned']
+    savings_ratio = total_components / stats["string_count"]
     print(f"String deduplication ratio: {savings_ratio:.1f}x")
     print()
 

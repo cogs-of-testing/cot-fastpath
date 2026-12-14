@@ -1,7 +1,6 @@
 """Pytest configuration and custom benchmark comparison."""
 
 import pytest
-from typing import Dict, Any, List
 
 
 def pytest_sessionfinish(session, exitstatus):
@@ -60,7 +59,7 @@ def pytest_sessionfinish(session, exitstatus):
                 speedup_str = f"{speedup:.2f}x"
             else:
                 status = "⚠ slower"
-                speedup_str = f"{1/speedup:.2f}x slower"
+                speedup_str = f"{1 / speedup:.2f}x slower"
         else:
             status = "?"
             speedup_str = "N/A"

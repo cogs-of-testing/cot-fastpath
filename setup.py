@@ -1,24 +1,38 @@
-"""Setup script with C extension support."""
+"""Setup script with Cython extension support."""
 
-from setuptools import setup, find_packages, Extension
+from Cython.Build import cythonize
+from setuptools import find_packages
+from setuptools import setup
+from setuptools.extension import Extension
 
 
-# Define the unified C extension module
-fastpath_module = Extension(
-    "fastpath",
-    sources=[
-        "src/fastpath/module.c",
-        "src/fastpath/allocator.c",
-        "src/fastpath/path.c",
+# Define Cython extensions with explicit dependencies for cache invalidation
+extensions = cythonize(
+    [
+        Extension(
+            "fastpath.allocator",
+            ["src/fastpath/allocator.pyx"],
+            depends=["src/fastpath/allocator.pxd"],
+        ),
+        Extension(
+            "fastpath.path",
+            ["src/fastpath/path.pyx"],
+            depends=["src/fastpath/allocator.pxd"],
+        ),
     ],
-    include_dirs=["src/fastpath"],
-    extra_compile_args=["-O3", "-Wall"],
+    compiler_directives={
+        "language_level": "3",
+        "boundscheck": False,
+        "wraparound": False,
+        "cdivision": True,
+        "embedsignature": True,
+    },
 )
 
 
 if __name__ == "__main__":
     setup(
-        ext_modules=[fastpath_module],
-        packages=[],  # No Python packages, everything is in C
-        package_dir={},
+        ext_modules=extensions,
+        packages=find_packages(where="src"),
+        package_dir={"": "src"},
     )
