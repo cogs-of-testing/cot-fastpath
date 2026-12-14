@@ -491,3 +491,91 @@ class TestStringRendering:
         assert str(child) == "/root/dir/sub/leaf.py"
         assert str(child.parent) == "/root/dir/sub"
         assert str(PureFastPath("rel") / "x") == "rel/x"
+
+
+RELATIVE_CASES = [
+    ("/a/b/c", "/a"),
+    ("/a/b/c", "/a/b/c"),
+    ("/a/b/c", "/"),
+    ("/a/b/c", "/a/b/c/d"),
+    ("/a/b/c", "/x"),
+    ("/a/bc", "/a/b"),
+    ("a/b/c", "a"),
+    ("a/b", "."),
+    ("a/b", "/a"),
+    ("/a/b", "a"),
+    (".", "."),
+]
+
+
+class TestRelativeTo:
+    """relative_to and is_relative_to walk node indices; results must match pathlib."""
+
+    @pytest.mark.parametrize(("path", "base"), RELATIVE_CASES)
+    def test_relative_to_matches_pathlib(self, path: str, base: str) -> None:
+        try:
+            expected = str(StdPurePath(path).relative_to(base))
+        except ValueError:
+            with pytest.raises(ValueError):
+                PureFastPath(path).relative_to(base)
+        else:
+            assert str(PureFastPath(path).relative_to(base)) == expected
+            assert str(PureFastPath(path).relative_to(PureFastPath(base))) == expected
+
+    @pytest.mark.parametrize(("path", "base"), RELATIVE_CASES)
+    def test_is_relative_to_matches_pathlib(self, path: str, base: str) -> None:
+        expected = StdPurePath(path).is_relative_to(base)
+        assert PureFastPath(path).is_relative_to(base) is expected
+        assert PureFastPath(path).is_relative_to(PureFastPath(base)) is expected
+        assert PureFastPath(path).is_relative_to(StdPurePath(base)) is expected
+
+    def test_base_from_another_allocator(self) -> None:
+        from fastpath import PathAllocator
+
+        other = PureFastPath("/a", allocator=PathAllocator())
+        assert str(PureFastPath("/a/b/c").relative_to(other)) == "b/c"
+
+    def test_result_keeps_type(self) -> None:
+        assert type(FastPath("/a/b").relative_to("/a")) is FastPath
+
+
+class TestParents:
+    @pytest.mark.parametrize("raw", ["/a/b/c", "a/b/c", "/", ".", "a", "/a"])
+    def test_matches_pathlib(self, raw: str) -> None:
+        assert [str(p) for p in PureFastPath(raw).parents] == [
+            str(p) for p in StdPurePath(raw).parents
+        ]
+
+    def test_membership_and_type(self) -> None:
+        path = FastPath("/a/b/c")
+        assert FastPath("/a") in path.parents
+        assert FastPath("/x") not in path.parents
+        assert all(type(p) is FastPath for p in path.parents)
+
+
+class TestFilesystemAdditions:
+    def test_open_read_write(self, temp_dir: str) -> None:
+        path = FastPath(temp_dir) / "f.txt"
+        with path.open("w", encoding="utf-8") as f:
+            f.write("data")
+        with path.open(encoding="utf-8") as f:
+            assert f.read() == "data"
+        with path.open("rb") as f:
+            assert f.read() == b"data"
+
+    def test_lstat_chmod_symlink_samefile(self, temp_dir: str) -> None:
+        target = FastPath(temp_dir) / "target"
+        target.write_text("x")
+        link = FastPath(temp_dir) / "link"
+        link.symlink_to(target)
+        assert link.is_symlink()
+        assert link.samefile(target)
+        assert link.samefile(str(target))
+        assert link.lstat().st_ino != target.lstat().st_ino
+        target.chmod(0o600)
+        assert target.stat().st_mode & 0o777 == 0o600
+
+    def test_cwd(self) -> None:
+        cwd = FastPath.cwd()
+        assert type(cwd) is FastPath
+        assert str(cwd) == os.getcwd()

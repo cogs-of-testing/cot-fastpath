@@ -7,7 +7,10 @@
 
 cimport cython
 
-from fastpath.allocator cimport PathAllocator, get_default_allocator
+import io
+import os
+
+from fastpath.allocator cimport PathAllocator, TreeAllocator, TreeNode, get_default_allocator
 
 
 # ========================================================================
@@ -25,6 +28,31 @@ cdef class PureFastPath:
     def __cinit__(self):
         self._allocator = None
         self._node_idx = -1
+
+    cdef PureFastPath _derive(self, Py_ssize_t node_idx):
+        """A path of the same type and allocator for node_idx, without running __init__."""
+        cdef PureFastPath result = type(self).__new__(type(self))
+        result._allocator = self._allocator
+        result._node_idx = node_idx
+        return result
+
+    cdef Py_ssize_t _node_of(self, other) except -1:
+        """Node index of other (a path or path string) in this path's allocator."""
+        if isinstance(other, PureFastPath) and (<PureFastPath>other)._allocator is self._allocator:
+            return (<PureFastPath>other)._node_idx
+        return self._allocator.from_string(other if isinstance(other, str) else os.fspath(other))
+
+    cdef Py_ssize_t _ancestor_steps(self, Py_ssize_t base_idx):
+        """How many levels base_idx is above this path, or -1 if it is not an ancestor."""
+        cdef TreeNode* nodes = self._allocator.tree.nodes
+        cdef Py_ssize_t idx = self._node_idx
+        cdef Py_ssize_t steps = nodes[idx].depth - nodes[base_idx].depth
+        cdef Py_ssize_t i
+        if steps < 0:
+            return -1
+        for i in range(steps):
+            idx = nodes[idx].parent_idx
+        return steps if idx == base_idx else -1
 
     def __init__(self, *args, allocator=None, _node_idx=None, **kwargs):
         """Initialize path from parts or string."""
@@ -66,13 +94,7 @@ cdef class PureFastPath:
         if not isinstance(other, str):
             return NotImplemented
 
-        cdef Py_ssize_t new_idx = self._allocator.join(self._node_idx, other)
-
-        # Fast path: create new object directly without going through __init__
-        cdef PureFastPath result = type(self).__new__(type(self))
-        result._allocator = self._allocator
-        result._node_idx = new_idx
-        return result
+        return self._derive(self._allocator.join(self._node_idx, other))
 
     def __hash__(self):
         """Hash based on allocator and node index."""
@@ -126,8 +148,18 @@ cdef class PureFastPath:
     @property
     def parent(self):
         """The parent directory."""
-        cdef Py_ssize_t parent_idx = self._allocator.get_parent(self._node_idx)
-        return type(self)(allocator=self._allocator, _node_idx=parent_idx)
+        return self._derive(self._allocator.get_parent(self._node_idx))
+
+    @property
+    def parents(self):
+        """The ancestors of this path, nearest first, ending at its root."""
+        cdef TreeNode* nodes = self._allocator.tree.nodes
+        cdef Py_ssize_t idx = self._node_idx
+        cdef list ancestors = []
+        while nodes[idx].parent_idx >= 0:
+            idx = nodes[idx].parent_idx
+            ancestors.append(self._derive(idx))
+        return tuple(ancestors)
 
     @property
     def name(self):
@@ -178,39 +210,29 @@ cdef class PureFastPath:
 
     def relative_to(self, other):
         """Return the relative path to another path."""
-        if isinstance(other, str):
-            other = type(self)(other, allocator=self._allocator)
-        elif not isinstance(other, PureFastPath):
-            other = type(self)(other, allocator=self._allocator)
+        cdef Py_ssize_t base_idx = self._node_of(other)
+        cdef Py_ssize_t steps = self._ancestor_steps(base_idx)
+        if steps < 0:
+            raise ValueError(f"{str(self)!r} is not relative to {self._allocator.get_str(base_idx)!r}")
 
-        # Get parts for both paths - typed for performance
-        cdef tuple self_parts = self.parts
-        cdef tuple other_parts = other.parts
+        # Read the names first: creating nodes below may move the node array.
+        cdef TreeAllocator tree = self._allocator.tree
+        cdef list strings = self._allocator.string_pool.strings
+        cdef list names = [None] * steps
+        cdef Py_ssize_t idx = self._node_idx
         cdef Py_ssize_t i
-        cdef Py_ssize_t self_len = len(self_parts)
-        cdef Py_ssize_t other_len = len(other_parts)
+        for i in range(steps - 1, -1, -1):
+            names[i] = strings[tree.nodes[idx].name_id]
+            idx = tree.nodes[idx].parent_idx
 
-        # Check if self starts with other
-        if self_len < other_len:
-            raise ValueError(f"{str(self)!r} is not relative to {str(other)!r}")
-
-        for i in range(other_len):
-            if self_parts[i] != other_parts[i]:
-                raise ValueError(f"{str(self)!r} is not relative to {str(other)!r}")
-
-        # Return the remaining parts
-        cdef tuple remaining = self_parts[other_len:]
-        if not remaining:
-            return type(self)(".", allocator=self._allocator)
-        return type(self)(*remaining, allocator=self._allocator)
+        cdef Py_ssize_t current = tree.relative_root
+        for i in range(steps):
+            current = tree._child(current, <str>names[i])
+        return self._derive(current)
 
     def is_relative_to(self, other):
         """Return True if the path is relative to another path."""
-        try:
-            self.relative_to(other)
-            return True
-        except ValueError:
-            return False
+        return self._ancestor_steps(self._node_of(other)) >= 0
 
     def with_name(self, name):
         """Return a new path with the file name changed."""
@@ -237,6 +259,34 @@ cdef class PureFastPath:
 
 cdef class FastPath(PureFastPath):
     """Fast path implementation with filesystem operations."""
+
+    @classmethod
+    def cwd(cls):
+        """The current working directory."""
+        return cls(os.getcwd())
+
+    def open(self, mode="r", buffering=-1, encoding=None, errors=None, newline=None):
+        """Open the file, as the built-in open() does."""
+        if "b" not in mode and hasattr(io, "text_encoding"):  # added in Python 3.10
+            encoding = io.text_encoding(encoding)
+        return io.open(self._allocator.get_str(self._node_idx), mode, buffering, encoding, errors, newline)
+
+    def lstat(self):
+        """Like stat(), but does not follow a symbolic link."""
+        return os.lstat(self._allocator.get_str(self._node_idx))
+
+    def chmod(self, mode, *, follow_symlinks=True):
+        """Change the file's mode, as os.chmod() does."""
+        os.chmod(self._allocator.get_str(self._node_idx), mode, follow_symlinks=follow_symlinks)
+
+    def symlink_to(self, target, target_is_directory=False):
+        """Make this path a symbolic link pointing to target."""
+        os.symlink(target, self._allocator.get_str(self._node_idx), target_is_directory)
+
+    def samefile(self, other_path):
+        """Whether this path and other_path point to the same file."""
+        other_stat = other_path.stat() if isinstance(other_path, FastPath) else os.stat(other_path)
+        return os.path.samestat(os.stat(self._allocator.get_str(self._node_idx)), other_stat)
 
     cpdef bint exists(self):
         """Check if path exists."""
