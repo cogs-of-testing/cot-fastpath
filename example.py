@@ -44,13 +44,12 @@ def main():
     stats = allocator.stats()
 
     print(f"Created {len(paths)} paths")
-    print(f"Unique strings interned: {stats['strings_interned']}")
-    print(f"Tree nodes allocated: {stats['nodes_allocated']}")
-    print(f"Cache entries: {stats['cache_entries']}")
+    print(f"Unique strings interned: {stats['string_count']}")
+    print(f"Tree nodes allocated: {stats['node_count']}")
 
     # Calculate memory savings
     total_components = len(paths) * 5  # Each path has ~5 components
-    savings_ratio = total_components / stats["strings_interned"]
+    savings_ratio = total_components / stats["string_count"]
     print(f"String deduplication ratio: {savings_ratio:.1f}x")
     print()
 
